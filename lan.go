@@ -130,6 +130,9 @@ func (e *Engine) lanLoad(key string) {
 			d.Online = false
 			d.named = d.Name != ""
 			d.MAC = mac
+			if v := ouiLookup(mac); v != "" { // maker names improve as the list is refreshed
+				d.Vendor = v
+			}
 			l.devices[mac] = &d
 		}
 	}

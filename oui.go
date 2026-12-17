@@ -60,7 +60,7 @@ func parseCompactOUI(b []byte) map[string]string {
 	for sc.Scan() {
 		k, v, ok := strings.Cut(sc.Text(), "\t")
 		if ok && len(k) == 6 {
-			m[k] = v
+			m[k] = shortMaker(v)
 		}
 	}
 	return m

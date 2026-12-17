@@ -21,6 +21,10 @@
   const unknownCount = $derived((lan?.devices ?? []).filter((d) => !d.known).length)
   const kindIcon: Record<string, string> = { router: '⌂', 'this-pc': '🖥', phone: '📱', tablet: '▭', computer: '💻', tv: '📺', printer: '🖨', iot: '◈' }
 
+  function focusSelect(el: HTMLInputElement) {
+    el.focus()
+    el.select()
+  }
   async function save(d: Device, body: Record<string, any>) {
     try {
       await post('/api/lan/device', { mac: d.mac, ...body })
@@ -117,16 +121,16 @@
       <thead><tr><th>Device</th><th>Address</th><th>Maker</th><th>Seen</th>{#if routerOn}<th>Wi-Fi</th><th class="num">Today</th>{/if}<th></th></tr></thead>
       <tbody>
         {#each devices as d (d.mac)}
-          <tr class:offline={!d.online}>
+          <tr class:offline={!d.online && !!lan?.lastScan}>
             <td>
               <span class="dot {d.online ? 'ok' : ''}"></span>
               <span class="kind" aria-hidden="true">{kindIcon[d.kind] ?? '•'}</span>
               {#if editing === d.mac}
-                <input bind:value={nameDraft} onkeydown={(e) => { if (e.key === 'Enter') { save(d, { customName: nameDraft }); editing = null } if (e.key === 'Escape') editing = null }} />
+                <input bind:value={nameDraft} use:focusSelect aria-label="Device name" placeholder="e.g. Mum's phone" onkeydown={(e) => { if (e.key === 'Enter') { save(d, { customName: nameDraft }); editing = null } if (e.key === 'Escape') editing = null }} />
                 <button class="small" onclick={() => { save(d, { customName: nameDraft }); editing = null }}>Save</button>
               {:else}
                 <b>{d.customName || d.name || (d.randomMac ? 'Phone or tablet (private address)' : 'Unknown device')}</b>
-                <button class="small ghost" title="Rename" onclick={() => { editing = d.mac; nameDraft = d.customName || d.name || '' }}>✎</button>
+                <button class="small ghost" title="Rename" aria-label="Rename {d.customName || d.name || d.mac}" onclick={() => { editing = d.mac; nameDraft = d.customName || d.name || '' }}>✎</button>
               {/if}
               {#if !d.known}<span class="pill warn">new</span>{/if}
               {#if d.kind === 'router'}<span class="pill muted">router</span>{/if}
@@ -135,7 +139,7 @@
             </td>
             <td class="mono">{d.ip}</td>
             <td>{d.vendor || (d.randomMac ? 'private address' : '–')}</td>
-            <td>{d.online ? 'online' : ago(d.lastSeen, s.now)}<br /><small class="muted">since {dateTime(d.firstSeen)}</small></td>
+            <td>{d.online ? 'online' : !lan?.lastScan ? 'checking…' : ago(d.lastSeen, s.now)}<br /><small class="muted">since {dateTime(d.firstSeen)}</small></td>
             {#if routerOn}
               <td>{d.wifi ? `${d.band ?? ''} ${d.signal ? d.signal + ' dBm' : ''}` : d.source === 'router' || d.source === 'both' ? 'cable' : '–'}</td>
               <td class="num">{d.rxBytes || d.txBytes ? '↓' + bytes(d.rxBytes) + ' ↑' + bytes(d.txBytes) : '–'}</td>
@@ -143,7 +147,7 @@
             <td class="actions">
               {#if !d.known}<button class="small" onclick={() => save(d, { known: true })}>It's mine</button>{/if}
               {#if syslogOn}<button class="small ghost" onclick={() => showDNS(d)}>DNS</button>{/if}
-              {#if d.kind !== 'router' && d.kind !== 'this-pc'}<button class="small ghost" onclick={() => forget(d)} title="Forget">✕</button>{/if}
+              {#if d.kind !== 'router' && d.kind !== 'this-pc'}<button class="small ghost" onclick={() => forget(d)} title="Forget" aria-label="Forget {d.customName || d.name || d.mac}">✕</button>{/if}
             </td>
           </tr>
         {/each}
