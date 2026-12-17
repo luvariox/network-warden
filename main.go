@@ -1,6 +1,10 @@
+// Network Warden watches your internet connection from your Windows PC and tells
+// you, in plain language, what is wrong and whose fault it is.
 package main
 
 import (
+	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -8,11 +12,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
+
+	"github.com/luvariox/network-warden/internal/store"
+	"github.com/luvariox/network-warden/internal/tray"
+	"github.com/luvariox/network-warden/internal/win"
 )
 
 func init() {
@@ -20,44 +27,8 @@ func init() {
 	runtime.LockOSThread()
 }
 
-const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
-
-func setAutostart(on bool) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE|registry.QUERY_VALUE)
-	if err != nil {
-		return err
-	}
-	defer k.Close()
-	if !on {
-		err := k.DeleteValue("NetPulse")
-		if err == registry.ErrNotExist {
-			return nil
-		}
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return k.SetStringValue("NetPulse", `"`+exe+`"`)
-}
-
-func autostartEnabled() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.QUERY_VALUE)
-	if err != nil {
-		return false
-	}
-	defer k.Close()
-	v, _, err := k.GetStringValue("NetPulse")
-	if err != nil {
-		return false
-	}
-	exe, _ := os.Executable()
-	return v == `"`+exe+`"`
-}
-
 func singleInstance() bool {
-	name, _ := windows.UTF16PtrFromString(`Local\NetPulseSingleInstance`)
+	name, _ := windows.UTF16PtrFromString(`Local\NetworkWardenSingleInstance`)
 	h, err := windows.CreateMutex(nil, false, name)
 	if err == windows.ERROR_ALREADY_EXISTS {
 		if h != 0 {
@@ -65,105 +36,252 @@ func singleInstance() bool {
 		}
 		return false
 	}
-	_ = unsafe.Pointer(nil)
 	return true
 }
 
 func main() {
-	// Keep memory small: a gentle GC target suits a long-running background tool.
+	background := flag.Bool("background", false, "start without opening the dashboard")
+	helperMode := flag.String("helper", "", "internal: run the elevated firewall helper (install|uninstall|service)")
+	flag.Parse()
+	if *helperMode != "" {
+		os.Exit(runHelper(*helperMode))
+	}
+
 	debug.SetGCPercent(50)
-	debug.SetMemoryLimit(64 << 20)
+	debug.SetMemoryLimit(96 << 20)
 
 	base := baseDir()
 	dataDir := filepath.Join(base, "data")
 	os.MkdirAll(dataDir, 0o755)
-	if lf, err := os.OpenFile(filepath.Join(dataDir, "netpulse.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-		if st, _ := lf.Stat(); st != nil && st.Size() > 2<<20 {
+	if lf, err := os.OpenFile(filepath.Join(dataDir, "networkwarden.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
+		if st, _ := lf.Stat(); st != nil && st.Size() > 4<<20 {
 			lf.Truncate(0)
 		}
 		log.SetOutput(lf)
 	}
-	cfgPath := filepath.Join(base, "config.json")
-	cfg, err := loadConfig(cfgPath)
-	if err != nil {
-		bad := cfgPath + ".broken-" + time.Now().Format("20060102-150405")
-		os.Rename(cfgPath, bad)
-		messageBox("NetPulse", "config.json could not be read:\n"+err.Error()+"\n\nIt was renamed to "+filepath.Base(bad)+" and default settings are being used.")
-		cfg = defaultConfig()
-		saveConfig(cfgPath, cfg)
-	}
+	cfgPath := filepath.Join(base, "networkwarden.json")
+	cfg, firstRun, migrated := loadOrMigrateConfig(cfgPath, base)
 	url := fmt.Sprintf("http://127.0.0.1:%d/", cfg.DashboardPort)
 
 	if !singleInstance() {
-		openURL(url)
+		win.OpenURL(url)
 		return
 	}
-	if cfg.StartWithWindows != autostartEnabled() {
-		if err := setAutostart(cfg.StartWithWindows); err != nil {
+	if cfg.StartWithWindows != win.AutostartEnabled("NetworkWarden") {
+		if err := win.SetAutostart("NetworkWarden", cfg.StartWithWindows, "--background"); err != nil {
 			log.Printf("autostart: %v", err)
 		}
 	}
+	win.SetAutostart("NetPulse", false, "") // remove the v1 entry if present
 
-	store := NewStore(dataDir)
-	eng := NewEngine(cfg, cfgPath, store)
-
-	ln, err := listen(cfg.DashboardPort)
+	st, err := store.Open(dataDir)
 	if err != nil {
-		messageBox("NetPulse", fmt.Sprintf("Port %d is already in use, so the dashboard can't start.\nChange \"dashboardPort\" in %s and restart NetPulse.\n\nMonitoring and the tray icon will still run.", cfg.DashboardPort, cfgPath))
+		win.MessageBox("Network Warden", "The data file could not be opened:\n"+err.Error()+"\n\nIs another copy running from a different folder?")
+		return
+	}
+	importLegacy(st, base, dataDir)
+	eng := NewEngine(cfg, cfgPath, dataDir, st)
+	eng.usage.restore(st.GetMeta("usage"))
+
+	ln, err := listen(cfg.DashboardPort, cfg.Dashboard.AllowLAN)
+	if err != nil {
+		win.MessageBox("Network Warden", fmt.Sprintf("Port %d is already in use, so the dashboard can't start.\nChange \"dashboardPort\" in %s and restart.\n\nMonitoring and the tray icon still run.", cfg.DashboardPort, cfgPath))
 	} else {
 		srv := &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second}
 		go srv.Serve(ln)
 	}
 
-	tray := NewTray(func() []MenuItem {
-		st := eng.State()
+	var t *tray.Tray
+	t = tray.NewTray(func() []tray.MenuItem {
+		s := eng.State(false)
 		paused := eng.Paused()
-		head := st.Diag.Headline
+		head := s.Diag.Headline
 		if len([]rune(head)) > 60 {
 			head = string([]rune(head)[:60]) + "…"
 		}
-		items := []MenuItem{
-			{Label: "NetPulse — " + head, Disabled: true},
+		items := []tray.MenuItem{{Label: "Network Warden — " + head, Disabled: true}}
+		if s.Net.Name != "" {
+			items = append(items, tray.MenuItem{Label: "Network: " + s.Net.Name, Disabled: true})
 		}
-		if st.Net.Name != "" {
-			items = append(items, MenuItem{Label: "Network: " + st.Net.Name + "  ·  " + st.Net.PublicIP, Disabled: true})
-		}
+		c := eng.Config()
 		items = append(items,
-			MenuItem{Label: "-"},
-			MenuItem{Label: "Open dashboard", OnClick: func() { openURL(url) }},
-			MenuItem{Label: "Run speed && bufferbloat test", Disabled: st.Speed.Running, OnClick: func() {
-				if eng.speed.Start("tray") {
-					openURL(url + "#speed")
+			tray.MenuItem{Label: "-"},
+			tray.MenuItem{Label: "Open dashboard", OnClick: func() { win.OpenURL(url) }},
+			tray.MenuItem{Label: "Run a speed test", Disabled: s.Speed.Running, OnClick: func() {
+				if eng.speed.Start("tray", "") == nil {
+					win.OpenURL(url + "speed")
 				}
 			}},
-			MenuItem{Label: "Pause monitoring", Checked: paused, OnClick: func() { eng.SetPaused(!paused) }},
-			MenuItem{Label: "Notifications", Checked: eng.Config().Notify.Enabled, OnClick: func() {
+			tray.MenuItem{Label: "Pause monitoring", Checked: paused, OnClick: func() { eng.SetPaused(!paused) }},
+			tray.MenuItem{Label: "Windows notifications", Checked: c.Notify.Enabled, OnClick: func() {
 				c := eng.Config()
 				c.Notify.Enabled = !c.Notify.Enabled
-				eng.ApplyConfig(c)
+				eng.ApplyConfig(c, false)
 			}},
-			MenuItem{Label: "Start with Windows", Checked: autostartEnabled(), OnClick: func() {
+			tray.MenuItem{Label: "Start with Windows", Checked: win.AutostartEnabled("NetworkWarden"), OnClick: func() {
 				c := eng.Config()
-				c.StartWithWindows = !autostartEnabled()
-				if err := setAutostart(c.StartWithWindows); err == nil {
-					eng.ApplyConfig(c)
-				}
+				c.StartWithWindows = !win.AutostartEnabled("NetworkWarden")
+				eng.ApplyConfig(c, false)
 			}},
-			MenuItem{Label: "Open data folder", OnClick: func() { openURL(dataDir) }},
-			MenuItem{Label: "-"},
-			MenuItem{Label: "Quit NetPulse", OnClick: func() { theTray.Quit() }},
+			tray.MenuItem{Label: "Open data folder", OnClick: func() { win.OpenURL(dataDir) }},
+			tray.MenuItem{Label: "-"},
+			tray.MenuItem{Label: "Quit Network Warden", OnClick: func() { t.Quit() }},
 		)
 		return items
-	}, func() { openURL(url) })
+	}, func() { win.OpenURL(url) })
 
-	eng.onState = tray.SetState
-	eng.notify = tray.Notify
-	eng.events.Add("info", "start", "", "NetPulse started", fmt.Sprintf("Version %s · data in %s", appVersion, dataDir), 0, "")
-	eng.Run()
-	if cfg.OpenDashboardOnStart {
-		go func() { time.Sleep(1500 * time.Millisecond); openURL(url) }()
+	eng.onState = t.SetState
+	eng.notify = t.Notify
+	detail := fmt.Sprintf("Version %s", appVersion)
+	if migrated {
+		detail += " · settings and history moved over from NetPulse"
 	}
-	tray.Run() // blocks until Quit
+	eng.addEvent(store.Event{Level: "info", Kind: "start", Title: "Network Warden started", Detail: detail})
+	eng.Run()
+	if (firstRun || !cfg.SetupDone || cfg.OpenDashboardOnStart) && !*background {
+		go func() { time.Sleep(1200 * time.Millisecond); win.OpenURL(url) }()
+	}
+	t.Run() // blocks until Quit
+
+	// orderly shutdown: nothing measured is lost
+	eng.flushMinutes()
 	eng.saveBaselines()
-	store.Close()
+	eng.saveUsage()
+	eng.addEvent(store.Event{Level: "info", Kind: "start", Title: "Network Warden stopped"})
+	if err := st.Close(); err != nil {
+		log.Printf("close: %v", err)
+	}
+}
+
+// loadOrMigrateConfig loads networkwarden.json, or migrates NetPulse's config.json,
+// or creates defaults. A broken file is kept aside, never silently overwritten.
+func loadOrMigrateConfig(path, base string) (cfg *Config, firstRun, migrated bool) {
+	cfg, err := loadConfig(path)
+	if err == nil {
+		return cfg, false, false
+	}
+	if !os.IsNotExist(err) {
+		bad := path + ".broken-" + time.Now().Format("20060102-150405")
+		os.Rename(path, bad)
+		win.MessageBox("Network Warden", "The settings file could not be read:\n"+err.Error()+"\n\nIt was renamed to "+filepath.Base(bad)+" and default settings are used.")
+		cfg = defaultConfig()
+		saveConfig(path, cfg)
+		return cfg, true, false
+	}
+	cfg = defaultConfig()
+	for _, old := range legacyDirs(base) {
+		if c, ok := migrateV1Config(filepath.Join(old, "config.json"), cfg); ok {
+			cfg, migrated = c, true
+			break
+		}
+	}
+	saveConfig(path, cfg)
+	return cfg, true, migrated
+}
+
+// legacyDirs are places NetPulse v1 may have kept its files.
+func legacyDirs(base string) []string {
+	dirs := []string{base, filepath.Join(os.Getenv("LOCALAPPDATA"), "NetPulse")}
+	if exe, err := os.Executable(); err == nil {
+		dirs = append(dirs, filepath.Dir(exe))
+	}
+	return dirs
+}
+
+// migrateV1Config carries over user choices from NetPulse: notification settings,
+// thresholds, the dashboard port, autostart, and custom targets.
+func migrateV1Config(path string, def *Config) (*Config, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var old struct {
+		DashboardPort        int  `json:"dashboardPort"`
+		OpenDashboardOnStart bool `json:"openDashboardOnStart"`
+		StartWithWindows     bool `json:"startWithWindows"`
+		RetentionDays        int  `json:"retentionDays"`
+		Notify               struct {
+			Enabled, OnRecovery, OnOutage, OnLocal, OnISP, OnRegions, OnServices, OnChanges, QuietHours bool
+			QuietStart, QuietEnd                                                                        string
+			CooldownMin                                                                                 int
+		} `json:"notify"`
+		Thresholds Thresholds `json:"thresholds"`
+		Targets    []Target   `json:"targets"`
+	}
+	if json.Unmarshal(b, &old) != nil {
+		return nil, false
+	}
+	c := def.clone()
+	if old.DashboardPort >= 1024 {
+		c.DashboardPort = old.DashboardPort
+	}
+	c.OpenDashboardOnStart, c.StartWithWindows = old.OpenDashboardOnStart, old.StartWithWindows
+	if old.RetentionDays > 0 {
+		c.Retention.MinuteDays = old.RetentionDays
+	}
+	n := old.Notify
+	c.Notify.Enabled, c.Notify.OnRecovery = n.Enabled, n.OnRecovery
+	c.Notify.Categories["outage"], c.Notify.Categories["local"], c.Notify.Categories["isp"] = n.OnOutage, n.OnLocal, n.OnISP
+	c.Notify.Categories["regions"], c.Notify.Categories["apps"], c.Notify.Categories["changes"] = n.OnRegions, n.OnServices, n.OnChanges
+	c.Notify.QuietHours, c.Notify.CooldownMin = n.QuietHours, n.CooldownMin
+	if n.QuietStart != "" {
+		c.Notify.QuietStart, c.Notify.QuietEnd = n.QuietStart, n.QuietEnd
+	}
+	if old.Thresholds.WindowSec > 0 {
+		c.Thresholds = old.Thresholds
+	}
+	// keep targets the user added themselves (not in the v1 or v2 catalogue)
+	_, cat := catalogue()
+	known := map[string]bool{"bd-amber": true, "bd-dot": true}
+	for _, t := range cat {
+		known[t.ID] = true
+	}
+	groups := map[string]bool{}
+	for _, g := range c.Groups {
+		groups[g.ID] = true
+	}
+	for _, t := range old.Targets {
+		if known[t.ID] || t.Auto || strings.HasPrefix(t.ID, "auto-") {
+			continue
+		}
+		if !groups[t.Group] {
+			t.Group = "services"
+		}
+		t.Tier = 0
+		c.Targets = append(c.Targets, t)
+	}
+	if c.validate() != nil {
+		return nil, false
+	}
+	return c, true
+}
+
+func importLegacy(st *store.Store, base, dataDir string) {
+	if st.GetMeta("legacy_import_done") == "1" {
+		return
+	}
+	for _, d := range legacyDirs(base) {
+		old := filepath.Join(d, "data")
+		if old == dataDir {
+			// same folder: v1 files live next to the new database
+		}
+		if _, err := os.Stat(filepath.Join(old, "events.jsonl")); err != nil {
+			continue
+		}
+		stats, err := st.ImportLegacy(old, func(name string) string {
+			key := "legacy/" + strings.ToLower(strings.Join(strings.Fields(name), "-"))
+			if name == "" {
+				key = "legacy/unknown"
+			}
+			st.SaveNetwork(key, NetworkProfile{Key: key, Name: nonEmpty(name, "Unknown network") + " (NetPulse)", Legacy: true})
+			return key
+		})
+		if err != nil {
+			log.Printf("legacy import: %v", err)
+			continue
+		}
+		log.Printf("imported NetPulse data from %s: %+v", old, stats)
+		return
+	}
+	st.SetMeta("legacy_import_done", "1")
 }

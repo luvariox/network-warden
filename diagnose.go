@@ -2,11 +2,13 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"strings"
 	"time"
+
+	"github.com/luvariox/network-warden/internal/store"
 )
 
+// LayerStatus summarises one group of targets.
 type LayerStatus struct {
 	ID      string  `json:"id"`
 	Name    string  `json:"name"`
@@ -20,13 +22,16 @@ type LayerStatus struct {
 	Bad     int     `json:"bad"`
 }
 
+// Diagnosis is the plain-language verdict shown at the top of the dashboard.
 type Diagnosis struct {
 	Level    string        `json:"level"`
 	Headline string        `json:"headline"`
 	Detail   string        `json:"detail"`
+	Where    string        `json:"where"` // pc | wifi | router | isp | upstream | international | app | none
 	Also     []string      `json:"also"`
 	Layers   []LayerStatus `json:"layers"`
 	Link     LayerStatus   `json:"link"`
+	Boosted  bool          `json:"boosted"`
 }
 
 func rank(l string) int {
@@ -91,18 +96,7 @@ func (e *Engine) layerLocked(g Group) LayerStatus {
 		ls.Avg = sumAvg / float64(avgN)
 		ls.Jitter = sumJit / float64(avgN)
 	}
-	fBad := float64(down+bad) / float64(n)
-	fAny := float64(down+bad+warn) / float64(n)
-	switch {
-	case down == n:
-		ls.Level = "down"
-	case fBad >= 0.5:
-		ls.Level = "bad"
-	case fAny >= 0.5:
-		ls.Level = "warn"
-	default:
-		ls.Level = "ok"
-	}
+	ls.Level = LayerLevel(n, down, bad, warn)
 	if len(badNames) > 0 {
 		if ls.Level == "ok" {
 			ls.Summary = fmt.Sprintf("%d of %d degraded (likely that server's own issue): %s", len(badNames), n, strings.Join(badNames, "; "))
@@ -113,6 +107,25 @@ func (e *Engine) layerLocked(g Group) LayerStatus {
 		ls.Summary = fmt.Sprintf("%d of %d healthy", n, n)
 	}
 	return ls
+}
+
+// LayerLevel decides a group's level from its targets: one bad server out of many
+// is that server's problem, not the network's.
+func LayerLevel(n, down, bad, warn int) string {
+	if n == 0 {
+		return "unknown"
+	}
+	fBad := float64(down+bad) / float64(n)
+	fAny := float64(down+bad+warn) / float64(n)
+	switch {
+	case down == n:
+		return "down"
+	case fBad >= 0.5:
+		return "bad"
+	case fAny >= 0.5:
+		return "warn"
+	}
+	return "ok"
 }
 
 func describeStats(ts *TargetState) string {
@@ -149,13 +162,30 @@ func (e *Engine) linkLayerLocked() LayerStatus {
 		return ls
 	}
 	if !a.Up {
-		ls.Level, ls.Summary = "down", a.Name+" is disconnected (cable unplugged, router/switch off, or bad cable)."
+		ls.Level, ls.Summary = "down", a.Name+" is disconnected (cable unplugged, Wi-Fi off, or router off)."
 		return ls
 	}
 	ls.Level = "ok"
 	ls.Summary = fmt.Sprintf("%s %s at %.0f Mbps", a.Kind, a.Name, a.LinkMbps)
+	if a.Kind == "Wi-Fi" && e.wifi.Connected {
+		if e.wifi.SSID != "" {
+			ls.Summary = fmt.Sprintf("Wi-Fi \"%s\"", e.wifi.SSID)
+		} else {
+			ls.Summary = "Wi-Fi"
+		}
+		if e.wifi.SignalPct > 0 {
+			ls.Summary += fmt.Sprintf(", signal %d%%", e.wifi.SignalPct)
+		}
+		if e.wifi.BandGHz > 0 {
+			ls.Summary += fmt.Sprintf(", %.1f GHz ch %d", e.wifi.BandGHz, e.wifi.Channel)
+		}
+		if e.wifi.SignalPct > 0 && e.wifi.SignalPct < 30 {
+			ls.Level = "warn"
+			ls.Summary += " — weak signal"
+		}
+	}
 	if a.Kind == "Ethernet" && a.LinkMbps > 0 && a.LinkMbps < 1000 {
-		ls.Summary += " — not gigabit; check cable (Cat5e/Cat6) and port if your plan is above 100 Mbps"
+		ls.Summary += " — not gigabit; check the cable (Cat5e/Cat6) and port if your plan is above 100 Mbps"
 		if a.LinkMbps <= 100 {
 			ls.Level = "warn"
 		}
@@ -165,43 +195,46 @@ func (e *Engine) linkLayerLocked() LayerStatus {
 		ls.Summary += fmt.Sprintf(" — %.0f adapter errors/min (damaged cable or port)", a.ErrPerMin)
 	}
 	if a.VPN {
-		ls.Summary += " — traffic is going through a VPN/tunnel"
+		ls.Summary += " — traffic goes through a VPN/tunnel"
 	}
 	return ls
 }
 
 func (e *Engine) diagnoseLocked() Diagnosis {
-	d := Diagnosis{Level: "ok"}
+	d := Diagnosis{Level: "ok", Where: "none", Boosted: time.Now().Before(e.boostUntil)}
 	d.Link = e.linkLayerLocked()
-	byID := map[string]LayerStatus{}
-	var regions, services []LayerStatus
+	var regions, services, games []LayerStatus
 	for _, g := range e.cfg.Groups {
 		ls := e.layerLocked(g)
 		d.Layers = append(d.Layers, ls)
-		byID[g.Role+":"+g.ID] = ls
 		switch g.Role {
-		case "region":
+		case "region", "cloud":
 			regions = append(regions, ls)
-		case "service", "game":
+		case "service":
 			services = append(services, ls)
+		case "game":
+			games = append(games, ls)
 		}
 	}
-	role := func(r string) LayerStatus {
-		var out LayerStatus
-		out.Level = "unknown"
+	role := func(rs ...string) LayerStatus {
+		out := LayerStatus{Level: "unknown"}
 		for _, l := range d.Layers {
-			if l.Role == r && l.Level != "off" {
-				if out.ID == "" || rank(l.Level) > rank(out.Level) {
+			for _, r := range rs {
+				if l.Role == r && l.Level != "off" && l.Level != "unknown" && (out.ID == "" || rank(l.Level) > rank(out.Level)) {
 					out = l
 				}
 			}
 		}
 		return out
 	}
-	lan, isp, edge, dns, web := role("lan"), role("isp"), role("edge"), role("dns"), role("web")
-	set := func(level, head, detail string) {
+	lan, isp, up, edge, dns, web := role("lan"), role("isp", "domestic"), role("upstream"), role("edge"), role("dns"), role("web")
+	gwTerm := e.net.Glossary.GatewayShort
+	if gwTerm == "" {
+		gwTerm = "upstream"
+	}
+	set := func(level, where, head, detail string) {
 		if d.Headline == "" {
-			d.Level, d.Headline, d.Detail = level, head, detail
+			d.Level, d.Where, d.Headline, d.Detail = level, where, head, detail
 		} else if level != "ok" {
 			d.Also = append(d.Also, head)
 			if rank(level) > rank(d.Level) {
@@ -209,86 +242,94 @@ func (e *Engine) diagnoseLocked() Diagnosis {
 			}
 		}
 	}
-	gw := e.adapter.Gateway
 	if e.paused {
 		d.Level, d.Headline, d.Detail = "unknown", "Monitoring paused", "Resume from the tray icon or the dashboard."
 		return d
 	}
+	ispName := e.net.ISP
+	if ispName == "" {
+		ispName = "your ISP"
+	}
+	wifiWeak := e.adapter.Kind == "Wi-Fi" && e.wifi.SignalPct > 0 && e.wifi.SignalPct < 40
 	switch {
+	case e.net.Captive == "detected":
+		set("bad", "router", "This network needs you to sign in", e.net.CaptiveNt)
 	case d.Link.Level == "down":
-		set("down", "Not connected — Ethernet link is down", d.Link.Summary)
+		set("down", "pc", "Not connected", d.Link.Summary)
 	case lan.Level == "down":
-		set("down", "Router not responding", fmt.Sprintf("This PC can't reach the router (%s). Check the cable, the router's power and lights.", orDash(gw)))
+		set("down", "router", "Router not responding", fmt.Sprintf("This PC can't reach the router (%s). Check the cable or Wi-Fi, and the router's power and lights.", orDash(e.adapter.Gateway)))
+	case rank(lan.Level) >= 1 && wifiWeak:
+		set(lan.Level, "wifi", "Weak Wi-Fi is causing lag and loss", fmt.Sprintf("Even the router answers badly (%s) and the Wi-Fi signal is %d%%. Move closer, use 5 GHz, or use a cable — this isn't your ISP's fault.", lan.Summary, e.wifi.SignalPct))
 	case rank(lan.Level) >= 1:
-		set(lan.Level, "Problem between this PC and the router", "The router itself is answering slowly or dropping packets: "+lan.Summary+". Causes: bad cable/port, overloaded or overheating router, or heavy traffic on your LAN.")
+		set(lan.Level, "router", "Problem between this PC and the router", "The router itself answers slowly or drops packets: "+lan.Summary+". Causes: Wi-Fi interference, a bad cable or port, an overloaded router, or heavy traffic on your network.")
 	case edge.Level == "down" && (isp.Level == "down" || isp.Level == "unknown"):
-		set("down", "Internet outage — ISP connection down", "Your router works, but nothing beyond it answers. The link to your ISP is down. Check the router's WAN/PON/LOS light, then call the ISP.")
+		set("down", "isp", "Internet outage — "+ispName+" connection down", "Your router works, but nothing beyond it answers. The link to "+ispName+" is down. Check the router's WAN/PON/LOS light, then call your ISP.")
 	case edge.Level == "down":
-		set("bad", "ISP upstream problem", "Bangladesh/ISP servers answer, but the wider internet doesn't. Your ISP's upstream link or IIG is having trouble.")
+		set("bad", "upstream", ispName+"'s international link is down", "Servers inside the country answer, but the wider internet doesn't — "+ispName+"'s "+gwTerm+" link is having trouble.")
 	case rank(isp.Level) >= 1 && rank(edge.Level) >= 1:
-		set(worse(isp.Level, edge.Level), "Your ISP's network is degraded", "Both your ISP's local network and the nearest internet edges show trouble: "+isp.Summary+". This is on the ISP's side (congestion or a fault).")
+		set(worse(isp.Level, edge.Level), "isp", ispName+"'s network is degraded", "Both "+ispName+"'s own network and the nearest internet edges show trouble: "+isp.Summary+". This is on the ISP's side (congestion or a fault).")
+	case rank(up.Level) >= 1 && rank(edge.Level) >= 1:
+		set(worse(up.Level, edge.Level), "upstream", "International gateway problem ("+gwTerm+")", "Your ISP's own network is fine but its "+gwTerm+" link shows trouble: "+up.Summary+".")
 	case rank(edge.Level) >= 1:
-		set(edge.Level, "Upstream / CDN edges degraded", "The nearest Cloudflare/Google/Quad9 edges show trouble: "+edge.Summary+". Your ISP's local network looks fine — likely ISP upstream/peering congestion.")
+		set(edge.Level, "upstream", "Upstream / CDN edges degraded", "The nearest Cloudflare/Google edges show trouble: "+edge.Summary+". "+ispName+"'s local network looks fine — likely upstream or peering congestion.")
 	case rank(isp.Level) >= 1:
-		set("warn", "Some ISP/local servers degraded", isp.Summary)
+		set("warn", "isp", "Some in-country servers degraded", isp.Summary)
 	}
 	if rank(dns.Level) >= 1 {
-		set(dns.Level, "DNS problem — websites may fail or load slowly", "DNS resolvers: "+dns.Summary+". If only 'Your DNS' is bad, switch your router/PC DNS to 1.1.1.1 or 8.8.8.8.")
+		set(dns.Level, "isp", "DNS problem — websites may fail or load slowly", "DNS resolvers: "+dns.Summary+". If only 'Your DNS' is bad, switch your router/PC DNS to 1.1.1.1 or 8.8.8.8.")
 	}
 	if rank(web.Level) >= 1 {
-		set(web.Level, "Websites slow or failing", "HTTPS checks: "+web.Summary+". If ping is fine but these fail, suspect filtering, a captive portal, a proxy or TLS interception.")
+		set(web.Level, "isp", "Websites slow or failing", "HTTPS checks: "+web.Summary+". If ping is fine but these fail, suspect filtering, a login page, a proxy or TLS interception.")
 	}
-	var badRegions []string
-	worstRegion := "ok"
+	var badRegions, det []string
+	worst := "ok"
 	for _, r := range regions {
 		if rank(r.Level) >= 1 {
 			badRegions = append(badRegions, r.Name)
-			worstRegion = worse(worstRegion, r.Level)
+			det = append(det, r.Name+": "+r.Summary)
+			worst = worse(worst, r.Level)
 		}
 	}
 	if len(badRegions) > 0 {
-		head := "International route problem: " + strings.Join(badRegions, ", ")
-		var det []string
-		for _, r := range regions {
-			if rank(r.Level) >= 1 {
-				det = append(det, r.Name+": "+r.Summary)
-			}
+		if worst == "down" {
+			worst = "bad"
 		}
-		lvl := worstRegion
-		if lvl == "down" {
-			lvl = "bad"
-		}
-		set(lvl, head, "Local internet is fine but traffic to these regions is degraded — an ISP/IIG routing or submarine-cable path issue. "+strings.Join(det, " | ")+". See the Routes tab for where it starts.")
+		set(worst, "international", "International route problem: "+strings.Join(badRegions, ", "),
+			"Local internet is fine but traffic to these regions is degraded — a routing, "+gwTerm+" or undersea-cable path issue. "+strings.Join(det, " | ")+". See Routes for where it starts.")
 	}
-	// services matter individually: one unreachable app (e.g. Teams) is worth saying
+	// apps: a single app failing matters (e.g. only Discord voice is broken)
+	for _, a := range e.apps {
+		if a.Status == "fail" || a.Status == "blocked" {
+			set("warn", "app", a.Headline, a.Detail)
+		}
+	}
 	var badSvc []string
-	for _, s := range services {
+	for _, s := range append(services, games...) {
 		for _, id := range e.order {
 			ts := e.targets[id]
-			if ts == nil || ts.T.Group != s.ID || !ts.T.Enabled {
-				continue
-			}
-			if ts.status == "down" || ts.status == "bad" {
+			if ts != nil && ts.T.Group == s.ID && ts.T.Enabled && (ts.status == "down" || ts.status == "bad") {
 				badSvc = append(badSvc, ts.T.Name+" "+describeStats(ts))
 			}
 		}
 	}
 	if len(badSvc) > 0 {
-		set("warn", "Some services/game servers degraded", strings.Join(badSvc, "; "))
+		set("warn", "app", "Some services or game servers degraded", strings.Join(badSvc, "; "))
 	}
-	a := e.adapter
-	if a.RxMbps+a.TxMbps > 20 && (rank(lan.Level) >= 1 || rank(edge.Level) >= 1) {
-		d.Also = append(d.Also, fmt.Sprintf("This PC is moving %.0f↓ / %.0f↑ Mbps right now — your own downloads/uploads may be causing the lag (bufferbloat). Run a speed & bufferbloat test.", a.RxMbps, a.TxMbps))
+	if a := e.adapter; a.RxMbps+a.TxMbps > 20 && (rank(lan.Level) >= 1 || rank(edge.Level) >= 1) {
+		d.Also = append(d.Also, fmt.Sprintf("This PC is moving %.0f↓ / %.0f↑ Mbps right now — its own downloads/uploads may be causing the lag (bufferbloat).", a.RxMbps, a.TxMbps))
 	}
 	if d.Link.Level == "warn" {
 		d.Also = append(d.Also, d.Link.Summary)
+	}
+	if e.checks.WiFiCrowding != "" && rank(lan.Level) >= 1 {
+		d.Also = append(d.Also, e.checks.WiFiCrowding)
 	}
 	if d.Headline == "" {
 		if lan.Level == "unknown" && edge.Level == "unknown" {
 			d.Level, d.Headline, d.Detail = "unknown", "Starting up…", "Collecting the first measurements."
 		} else {
 			d.Level, d.Headline = "ok", "All good"
-			d.Detail = fmt.Sprintf("Router %s, ISP %s, nearest edge %s.", fmtMs(lan.Avg), fmtMs(isp.Avg), fmtMs(edge.Avg))
+			d.Detail = fmt.Sprintf("Router %s, %s %s, nearest edge %s.", fmtMs(lan.Avg), ispName, fmtMs(isp.Avg), fmtMs(edge.Avg))
 		}
 	}
 	return d
@@ -304,7 +345,7 @@ func fmtMs(v float64) string {
 	return fmt.Sprintf("%.0f ms", v)
 }
 
-// ---------- issue tracking, events and notifications ----------
+// ---------- issue tracking ----------
 
 type issueState struct {
 	active       bool
@@ -315,34 +356,49 @@ type issueState struct {
 	title        string
 	detail       string
 	notified     bool
+	eventID      int64
 }
 
 func categoryFor(role string) string {
 	switch role {
-	case "link", "lan":
+	case "link", "lan", "wifi":
 		return "local"
-	case "isp", "edge", "dns", "web":
+	case "isp", "domestic", "upstream", "edge", "dns", "web":
 		return "isp"
-	case "region":
+	case "region", "cloud":
 		return "regions"
-	case "service", "game":
-		return "services"
+	case "service", "app":
+		return "apps"
+	case "game":
+		return "games"
 	case "outage":
 		return "outage"
 	}
 	return "changes"
 }
 
-var upstreamOrder = map[string]int{"outage": 0, "link": 1, "lan": 2, "isp": 3, "edge": 3, "dns": 4, "web": 4, "region": 5, "service": 6, "game": 6}
+func layerFor(role string) string {
+	switch role {
+	case "outage":
+		return "isp"
+	case "domestic", "upstream":
+		return "isp"
+	case "cloud":
+		return "region"
+	case "service":
+		return "app"
+	}
+	return role
+}
+
+var upstreamOrder = map[string]int{"outage": 0, "link": 1, "lan": 2, "isp": 3, "domestic": 3, "edge": 3, "upstream": 4, "dns": 4, "web": 4, "region": 5, "cloud": 5, "service": 6, "game": 6}
 
 func (e *Engine) evaluate() {
 	e.mu.Lock()
 	d := e.diagnoseLocked()
 	th := e.cfg.Thresholds
 	paused := e.paused
-	// the speed test saturates the line on purpose: don't raise alerts until its
-	// effect has left the measurement window
-	speedRunning := e.speed.affecting(time.Duration(th.WindowSec+10) * time.Second)
+	speedRunning := e.speed.Affecting(time.Duration(th.WindowSec+10) * time.Second)
 	if speedRunning && d.Level != "ok" && d.Level != "unknown" {
 		d.Detail = "(Measurements are temporarily affected by the speed test, which loads the line on purpose — alerts are held.) " + d.Detail
 		if d.Level == "down" {
@@ -350,24 +406,19 @@ func (e *Engine) evaluate() {
 		}
 	}
 	e.diag = d
-	netName := e.net.Name
-	// candidate issues
-	type cand struct {
-		key, role, level, title, detail string
-		traceGroup                     string
-	}
+	type cand struct{ key, role, level, title, detail, group string }
 	var cands []cand
 	if !paused {
 		linkLevel := d.Link.Level
 		if linkLevel == "down" {
 			linkLevel = "ok" // a dead link is reported as the outage itself
 		}
-		cands = append(cands, cand{"link", "link", linkLevel, "Ethernet / adapter problem", d.Link.Summary, ""})
-		outageLevel := "ok"
+		cands = append(cands, cand{"link", "link", linkLevel, "Connection problem on this PC", d.Link.Summary, ""})
+		outage := "ok"
 		if d.Level == "down" {
-			outageLevel = "down"
+			outage = "down"
 		}
-		cands = append(cands, cand{"outage", "outage", outageLevel, d.Headline, d.Detail, ""})
+		cands = append(cands, cand{"outage", "outage", outage, d.Headline, d.Detail, ""})
 		for _, l := range d.Layers {
 			if l.Level == "off" {
 				continue
@@ -386,13 +437,12 @@ func (e *Engine) evaluate() {
 	}
 	now := time.Now()
 	type fire struct {
-		raise           bool
-		key, role       string
-		level, title    string
-		detail          string
-		dur             time.Duration
-		notify          bool
-		traceGroup      string
+		raise                           bool
+		key, role, level, title, detail string
+		dur                             time.Duration
+		notify                          bool
+		group                           string
+		is                              *issueState
 	}
 	var fires []fire
 	activeUpstream := func(role string) bool {
@@ -401,12 +451,12 @@ func (e *Engine) evaluate() {
 			if !is.active {
 				continue
 			}
-			r := strings.TrimPrefix(k, "layer:")
 			rr := "outage"
-			if k == "link" {
+			switch {
+			case k == "link":
 				rr = "link"
-			} else if k != "outage" {
-				if g := e.cfg.group(r); g != nil {
+			case k != "outage":
+				if g := e.cfg.group(strings.TrimPrefix(k, "layer:")); g != nil {
 					rr = g.Role
 				}
 			}
@@ -424,8 +474,7 @@ func (e *Engine) evaluate() {
 			is = &issueState{}
 			e.issues[c.key] = is
 		}
-		bad := rank(c.level) >= 1
-		if bad {
+		if rank(c.level) >= 1 {
 			is.okSince = time.Time{}
 			if is.pendingSince.IsZero() {
 				is.pendingSince = now
@@ -438,7 +487,7 @@ func (e *Engine) evaluate() {
 				is.active, is.startedAt, is.level, is.title, is.detail = true, is.pendingSince, c.level, c.title, c.detail
 				suppressed := activeUpstream(c.role)
 				is.notified = !suppressed
-				fires = append(fires, fire{raise: true, key: c.key, role: c.role, level: c.level, title: c.title, detail: c.detail, notify: !suppressed, traceGroup: c.traceGroup})
+				fires = append(fires, fire{raise: true, key: c.key, role: c.role, level: c.level, title: c.title, detail: c.detail, notify: !suppressed, group: c.group, is: is})
 			} else if is.active && rank(c.level) > rank(is.level) {
 				is.level, is.title, is.detail = c.level, c.title, c.detail
 			}
@@ -450,8 +499,7 @@ func (e *Engine) evaluate() {
 				}
 				if now.Sub(is.okSince) >= time.Duration(th.ClearSec)*time.Second {
 					is.active = false
-					dur := is.okSince.Sub(is.startedAt)
-					fires = append(fires, fire{raise: false, key: c.key, role: c.role, level: "ok", title: is.title, dur: dur, notify: is.notified})
+					fires = append(fires, fire{key: c.key, role: c.role, level: "ok", title: is.title, dur: is.okSince.Sub(is.startedAt), notify: is.notified})
 				}
 			}
 		}
@@ -475,31 +523,36 @@ func (e *Engine) evaluate() {
 			if f.role == "outage" {
 				kind = "outage"
 			}
-			e.events.Add(lvl, kind, f.key, f.title, f.detail, 0, netName)
+			ev := e.addEvent(store.Event{Level: lvl, Kind: kind, Key: f.key, Layer: layerFor(f.role), Title: f.title, Detail: f.detail})
+			e.mu.Lock()
+			f.is.eventID = ev.ID
+			e.mu.Unlock()
 			if f.notify {
 				e.maybeNotify(f.key, cat, f.title, f.detail, lvl)
 			}
-			if f.traceGroup != "" && (f.role == "region" || f.role == "edge" || f.role == "isp" || f.role == "game") {
-				go e.anomalyTrace(f.traceGroup, f.title)
+			if f.role != "service" {
+				e.boost(f.title)
+			}
+			if f.group != "" && (f.role == "region" || f.role == "edge" || f.role == "isp" || f.role == "upstream" || f.role == "game" || f.role == "cloud") {
+				go e.anomalyTrace(f.group, f.title)
 			}
 		} else {
-			kind := "recovered"
-			title := "Recovered: " + f.title
+			kind, title := "recovered", "Recovered: "+f.title
 			if f.role == "outage" {
-				kind = "outage-end"
-				title = "Internet is back"
+				kind, title = "outage-end", "Internet is back"
+				e.alerts.Kick()
 			}
-			e.events.Add("ok", kind, f.key, title, "Lasted "+humanDur(f.dur), f.dur.Milliseconds(), netName)
+			e.addEvent(store.Event{Level: "ok", Kind: kind, Key: f.key, Layer: layerFor(f.role), Title: title, Detail: "Lasted " + humanDur(f.dur), DurMs: f.dur.Milliseconds()})
 			if f.notify && e.Config().Notify.OnRecovery {
 				e.maybeNotify(f.key+":ok", cat, title, "Lasted "+humanDur(f.dur), "ok")
 			}
 		}
 	}
-	e.onState(level, trayTip(level, tip, d))
+	e.onState(level, trayTip(tip, d))
 }
 
-func trayTip(level, head string, d Diagnosis) string {
-	s := "NetPulse — " + head
+func trayTip(head string, d Diagnosis) string {
+	s := "Network Warden — " + head
 	for _, l := range d.Layers {
 		if (l.Role == "lan" || l.Role == "edge") && l.Avg > 0 {
 			s += fmt.Sprintf("\n%s %s, loss %.0f%%", strings.Split(l.Name, " (")[0], fmtMs(l.Avg), l.Loss)
@@ -513,176 +566,13 @@ func trayTip(level, head string, d Diagnosis) string {
 
 func humanDur(d time.Duration) string {
 	d = d.Round(time.Second)
-	if d < time.Minute {
+	switch {
+	case d < time.Minute:
 		return fmt.Sprintf("%ds", int(d.Seconds()))
-	}
-	if d < time.Hour {
+	case d < time.Hour:
 		return fmt.Sprintf("%dm %ds", int(d.Minutes()), int(d.Seconds())%60)
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
 	}
-	return fmt.Sprintf("%dh %dm", int(d.Hours()), int(d.Minutes())%60)
-}
-
-func inQuietHours(start, end string, now time.Time) bool {
-	ps, e1 := time.Parse("15:04", start)
-	pe, e2 := time.Parse("15:04", end)
-	if e1 != nil || e2 != nil {
-		return false
-	}
-	m := now.Hour()*60 + now.Minute()
-	s, en := ps.Hour()*60+ps.Minute(), pe.Hour()*60+pe.Minute()
-	if s <= en {
-		return m >= s && m < en
-	}
-	return m >= s || m < en
-}
-
-func (e *Engine) maybeNotify(key, cat, title, msg, level string) {
-	e.mu.Lock()
-	n := e.cfg.Notify
-	if !n.Enabled {
-		e.mu.Unlock()
-		return
-	}
-	allowed := map[string]bool{"local": n.OnLocal, "isp": n.OnISP, "regions": n.OnRegions, "services": n.OnServices, "outage": n.OnOutage, "changes": n.OnChanges}[cat]
-	if !allowed || (n.QuietHours && inQuietHours(n.QuietStart, n.QuietEnd, time.Now())) {
-		e.mu.Unlock()
-		return
-	}
-	if last, ok := e.lastNotified[key]; ok && time.Since(last) < time.Duration(n.CooldownMin)*time.Minute {
-		e.mu.Unlock()
-		return
-	}
-	e.lastNotified[key] = time.Now()
-	e.mu.Unlock()
-	if len([]rune(msg)) > 250 {
-		msg = string([]rune(msg)[:247]) + "…"
-	}
-	e.notify(title, msg, level)
-}
-
-// ---------- traceroutes ----------
-
-func (e *Engine) traceTarget(id, reason string) *TraceResult {
-	e.mu.Lock()
-	ts := e.targets[id]
-	if ts == nil || e.tracing[id] {
-		e.mu.Unlock()
-		return nil
-	}
-	e.tracing[id] = true
-	t := ts.T
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		delete(e.tracing, id)
-		e.mu.Unlock()
-	}()
-	var ip net.IP
-	if t.Method == "http" {
-		host := strings.TrimPrefix(strings.TrimPrefix(t.Host, "https://"), "http://")
-		host = strings.Split(strings.Split(host, "/")[0], ":")[0]
-		ips, err := net.LookupIP(host)
-		if err != nil {
-			return nil
-		}
-		for _, x := range ips {
-			if x.To4() != nil {
-				ip = x
-				break
-			}
-		}
-	} else {
-		var err error
-		ip, err = e.resolve(ts)
-		if err != nil {
-			return nil
-		}
-	}
-	if ip == nil {
-		return nil
-	}
-	r := traceroute(ip, 30, 3, 1200*time.Millisecond)
-	r.TargetID, r.TargetName, r.Reason = id, t.Name, reason
-	e.mu.Lock()
-	pair := e.traces[id]
-	if pair == nil {
-		pair = &TracePair{}
-		e.traces[id] = pair
-	}
-	var prev *TraceResult
-	if pair.Current != nil {
-		prev = pair.Current
-		pair.Previous = pair.Current
-	}
-	pair.Current = &r
-	netName := e.net.Name
-	snapshot := map[string]*TracePair{}
-	for k, v := range e.traces {
-		snapshot[k] = v
-	}
-	e.mu.Unlock()
-	e.store.saveTraces(snapshot)
-	if prev != nil && r.Reached && prev.Reached && len(prev.ASPath) > 0 && len(r.ASPath) > 0 &&
-		strings.Join(prev.ASPath, ">") != strings.Join(r.ASPath, ">") {
-		e.events.Add("info", "route", id, "Route to "+t.Name+" changed",
-			"Was: "+strings.Join(prev.ASPath, " → ")+"\nNow: "+strings.Join(r.ASPath, " → ")+
-				fmt.Sprintf("\nDestination latency %s → %s", fmtMs(lastAvg(prev)), fmtMs(lastAvg(&r))), 0, netName)
-		if lastAvg(&r) > lastAvg(prev)+20 {
-			e.maybeNotify("route:"+id, "changes", "Route to "+t.Name+" changed", fmt.Sprintf("Latency %s → %s. New path: %s", fmtMs(lastAvg(prev)), fmtMs(lastAvg(&r)), strings.Join(r.ASPath, " → ")), "warn")
-		}
-	}
-	return &r
-}
-
-func lastAvg(t *TraceResult) float64 {
-	if t == nil || len(t.Hops) == 0 {
-		return 0
-	}
-	return t.Hops[len(t.Hops)-1].Avg
-}
-
-// representative target of a group: first enabled ICMP target (fallback: any enabled)
-func (e *Engine) repTarget(groupID string) string {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	fallback := ""
-	for _, id := range e.order {
-		ts := e.targets[id]
-		if ts.T.Group != groupID || !ts.T.Enabled {
-			continue
-		}
-		if ts.T.Method == "icmp" && !strings.HasPrefix(id, "auto-") {
-			return id
-		}
-		if fallback == "" && ts.T.Method != "dns" {
-			fallback = id
-		}
-	}
-	return fallback
-}
-
-func (e *Engine) scheduledTraces() {
-	cfg := e.Config()
-	for _, g := range cfg.Groups {
-		if !g.Enabled || (g.Role != "region" && g.Role != "edge" && g.Role != "isp") {
-			continue
-		}
-		if id := e.repTarget(g.ID); id != "" {
-			e.traceTarget(id, "scheduled")
-		}
-	}
-}
-
-func (e *Engine) anomalyTrace(groupID, why string) {
-	if !e.Config().Checks.Traceroute.OnAnomaly {
-		return
-	}
-	id := e.repTarget(groupID)
-	if id == "" {
-		return
-	}
-	r := e.traceTarget(id, "during issue: "+why)
-	if r != nil {
-		e.events.Add("info", "trace", id, "Traceroute to "+r.TargetName+" during the issue", r.Summary+"\nPath: "+strings.Join(r.ASPath, " → "), 0, e.netName())
-	}
+	return fmt.Sprintf("%dd %dh", int(d.Hours())/24, int(d.Hours())%24)
 }

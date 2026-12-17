@@ -1,4 +1,4 @@
-package main
+package tray
 
 // Minimal native Windows tray icon (no third-party libraries): coloured status icon,
 // tooltip, right-click menu and Windows notifications via Shell_NotifyIcon.
@@ -116,6 +116,7 @@ type msgT struct {
 	Pt      struct{ X, Y int32 }
 }
 
+// MenuItem is one entry of the right-click menu. Label "-" is a separator.
 type MenuItem struct {
 	Label    string
 	Disabled bool
@@ -123,6 +124,7 @@ type MenuItem struct {
 	OnClick  func()
 }
 
+// Tray is the notification-area icon.
 type Tray struct {
 	hwnd           uintptr
 	icons          map[string]uintptr
@@ -203,7 +205,7 @@ func makeIcon(c color.RGBA) uintptr {
 }
 
 func NewTray(menu func() []MenuItem, onClick func()) *Tray {
-	t := &Tray{menu: menu, onClick: onClick, level: "unknown", tip: "NetPulse — starting"}
+	t := &Tray{menu: menu, onClick: onClick, level: "unknown", tip: "Network Warden — starting"}
 	t.icons = map[string]uintptr{
 		"ok":      makeIcon(color.RGBA{0x12, 0xb7, 0x6a, 255}),
 		"warn":    makeIcon(color.RGBA{0xf5, 0x9e, 0x0b, 255}),
@@ -356,7 +358,7 @@ func (t *Tray) wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 // Run blocks running the Win32 message loop. Must be called on the main (locked) thread.
 func (t *Tray) Run() {
 	hinst, _, _ := pGetModuleHandleW.Call(0)
-	cls, _ := windows.UTF16PtrFromString("NetPulseTrayWnd")
+	cls, _ := windows.UTF16PtrFromString("NetworkWardenTrayWnd")
 	wc := wndClassEx{
 		LpfnWndProc:   syscall.NewCallback(func(h, m, w, l uintptr) uintptr { return t.wndProc(h, uint32(m), w, l) }),
 		HInstance:     hinst,
@@ -364,7 +366,7 @@ func (t *Tray) Run() {
 	}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	title, _ := windows.UTF16PtrFromString("NetPulse")
+	title, _ := windows.UTF16PtrFromString("Network Warden")
 	t.hwnd, _, _ = pCreateWindowExW.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(title)), 0, 0, 0, 0, 0, 0, 0, hinst, 0)
 	tc, _ := windows.UTF16PtrFromString("TaskbarCreated")
 	r, _, _ := pRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(tc)))
@@ -386,16 +388,4 @@ func (t *Tray) Quit() {
 	if t.hwnd != 0 {
 		pPostMessageW.Call(t.hwnd, 0x0010, 0, 0) // WM_CLOSE → DefWindowProc → WM_DESTROY
 	}
-}
-
-func openURL(u string) {
-	verb, _ := windows.UTF16PtrFromString("open")
-	p, _ := windows.UTF16PtrFromString(u)
-	pShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(p)), 0, 0, 1)
-}
-
-func messageBox(title, text string) {
-	t, _ := windows.UTF16PtrFromString(title)
-	m, _ := windows.UTF16PtrFromString(text)
-	pMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x30)
 }

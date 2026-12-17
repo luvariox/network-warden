@@ -1,9 +1,10 @@
-package main
+package win
 
 // ICMP via the Windows IP Helper API (IcmpSendEcho). Works without admin rights,
 // supports TTL (traceroute) and the Don't-Fragment flag (MTU discovery).
 
 import (
+	"golang.org/x/sys/windows"
 	"net"
 	"runtime"
 	"syscall"
@@ -12,21 +13,21 @@ import (
 )
 
 var (
-	modIphlp            = syscall.NewLazyDLL("iphlpapi.dll")
+	modIphlp            = windows.NewLazySystemDLL("iphlpapi.dll")
 	procIcmpCreateFile  = modIphlp.NewProc("IcmpCreateFile")
 	procIcmpCloseHandle = modIphlp.NewProc("IcmpCloseHandle")
 	procIcmpSendEcho    = modIphlp.NewProc("IcmpSendEcho")
 )
 
 const (
-	ipSuccess             = 0
-	ipDestNetUnreachable  = 11002
-	ipDestHostUnreachable = 11003
-	ipPacketTooBig        = 11009
-	ipReqTimedOut         = 11010
-	ipTTLExpiredTransit   = 11013
-	ipGeneralFailure      = 11050
-	ipFlagDF              = 0x2
+	IPSuccess             = 0
+	IPDestNetUnreachable  = 11002
+	IPDestHostUnreachable = 11003
+	IPPacketTooBig        = 11009
+	IPReqTimedOut         = 11010
+	IPTTLExpiredTransit   = 11013
+	IPGeneralFailure      = 11050
+	IPFlagDF              = 0x2
 )
 
 type ipOptionInformation struct {
@@ -54,15 +55,15 @@ type EchoResult struct {
 	Status uint32
 }
 
-// icmpEcho sends one echo request. ttl<=0 means default (128).
-func icmpEcho(dst net.IP, ttl, size int, df bool, timeout time.Duration) EchoResult {
+// Echo sends one echo request. ttl<=0 means default (128).
+func Echo(dst net.IP, ttl, size int, df bool, timeout time.Duration) EchoResult {
 	ip4 := dst.To4()
 	if ip4 == nil {
-		return EchoResult{Status: ipGeneralFailure}
+		return EchoResult{Status: IPGeneralFailure}
 	}
 	h, _, _ := procIcmpCreateFile.Call()
 	if h == 0 || h == ^uintptr(0) {
-		return EchoResult{Status: ipGeneralFailure}
+		return EchoResult{Status: IPGeneralFailure}
 	}
 	defer procIcmpCloseHandle.Call(h)
 
@@ -78,7 +79,7 @@ func icmpEcho(dst net.IP, ttl, size int, df bool, timeout time.Duration) EchoRes
 	}
 	opts := ipOptionInformation{Ttl: uint8(ttl)}
 	if df {
-		opts.Flags = ipFlagDF
+		opts.Flags = IPFlagDF
 	}
 	replySize := int(unsafe.Sizeof(icmpEchoReply{})) + size + 8 + 128
 	reply := make([]byte, replySize)
@@ -98,7 +99,7 @@ func icmpEcho(dst net.IP, ttl, size int, df bool, timeout time.Duration) EchoRes
 	runtime.KeepAlive(payload)
 	runtime.KeepAlive(reply)
 	if r == 0 {
-		st := uint32(ipGeneralFailure)
+		st := uint32(IPGeneralFailure)
 		if en, ok := e.(syscall.Errno); ok && en != 0 {
 			st = uint32(en)
 		}
@@ -108,6 +109,6 @@ func icmpEcho(dst net.IP, ttl, size int, df bool, timeout time.Duration) EchoRes
 	from := make(net.IP, 4)
 	copy(from, (*[4]byte)(unsafe.Pointer(&rep.Address))[:])
 	res := EchoResult{Status: rep.Status, From: from, RTT: el}
-	res.OK = rep.Status == ipSuccess
+	res.OK = rep.Status == IPSuccess
 	return res
 }

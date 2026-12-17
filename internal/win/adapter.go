@@ -1,4 +1,4 @@
-package main
+package win
 
 import (
 	"fmt"
@@ -34,7 +34,7 @@ type AdapterInfo struct {
 	OutDiscards uint64 `json:"outDiscards"`
 }
 
-func bestIfIndex() uint32 {
+func BestIfIndex() uint32 {
 	var idx uint32
 	sa := &windows.SockaddrInet4{Addr: [4]byte{1, 1, 1, 1}}
 	if err := windows.GetBestInterfaceEx(sa, &idx); err != nil {
@@ -43,7 +43,7 @@ func bestIfIndex() uint32 {
 	return idx
 }
 
-func readAdapter() AdapterInfo {
+func ReadAdapter() AdapterInfo {
 	var size uint32 = 16 * 1024
 	var buf []byte
 	var first *windows.IpAdapterAddresses
@@ -63,7 +63,7 @@ func readAdapter() AdapterInfo {
 	if first == nil {
 		return AdapterInfo{}
 	}
-	best := bestIfIndex()
+	best := BestIfIndex()
 	var pick *windows.IpAdapterAddresses
 	for a := first; a != nil; a = a.Next {
 		if best != 0 && a.IfIndex == best {
@@ -132,7 +132,7 @@ func readAdapter() AdapterInfo {
 		}
 		if ip4 := ip.To4(); ip4 != nil {
 			info.IPv4 = append(info.IPv4, ip4.String())
-		} else if ip.IsGlobalUnicast() && !isULA(ip) {
+		} else if ip.IsGlobalUnicast() && !IsULA(ip) {
 			info.IPv6Global = append(info.IPv6Global, ip.String())
 		}
 	}
@@ -165,13 +165,13 @@ func readAdapter() AdapterInfo {
 	return info
 }
 
-func isULA(ip net.IP) bool { return len(ip) == 16 && ip[0]&0xfe == 0xfc }
+func IsULA(ip net.IP) bool { return len(ip) == 16 && ip[0]&0xfe == 0xfc }
 
-var cgnatNet = &net.IPNet{IP: net.IP{100, 64, 0, 0}, Mask: net.CIDRMask(10, 32)}
+var CGNATNet = &net.IPNet{IP: net.IP{100, 64, 0, 0}, Mask: net.CIDRMask(10, 32)}
 
-func isPrivateOrCGNAT(ip net.IP) bool {
+func IsPrivateOrCGNAT(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || cgnatNet.Contains(ip)
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || CGNATNet.Contains(ip)
 }

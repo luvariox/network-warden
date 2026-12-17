@@ -1,4 +1,6 @@
-package main
+// Package trace runs traceroutes (ICMP with rising TTL, no admin rights) and
+// annotates every hop with its network operator and country.
+package trace
 
 import (
 	"fmt"
@@ -7,8 +9,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/luvariox/network-warden/internal/geo"
+	"github.com/luvariox/network-warden/internal/win"
 )
 
+// Hop is one router on the path.
 type Hop struct {
 	TTL    int     `json:"ttl"`
 	IP     string  `json:"ip"`
@@ -24,7 +30,8 @@ type Hop struct {
 	Worst  float64 `json:"worst"`
 }
 
-type TraceResult struct {
+// Result is a completed traceroute.
+type Result struct {
 	TargetID   string   `json:"targetId"`
 	TargetName string   `json:"targetName"`
 	Dest       string   `json:"dest"`
@@ -37,9 +44,10 @@ type TraceResult struct {
 	DurationMs int64    `json:"durationMs"`
 }
 
-func traceroute(dst net.IP, maxHops, probes int, timeout time.Duration) TraceResult {
+// Run traces the path to dst.
+func Run(dst net.IP, maxHops, probes int, timeout time.Duration) Result {
 	start := time.Now()
-	res := TraceResult{Dest: dst.String(), At: start.UnixMilli()}
+	res := Result{Dest: dst.String(), At: start.UnixMilli()}
 	hops := make([]Hop, maxHops)
 	reachedAt := make([]bool, maxHops)
 	var wg sync.WaitGroup
@@ -54,8 +62,8 @@ func traceroute(dst net.IP, maxHops, probes int, timeout time.Duration) TraceRes
 			var sum float64
 			for p := 0; p < probes; p++ {
 				h.Sent++
-				r := icmpEcho(dst, ttl, 32, false, timeout)
-				if r.Status == ipTTLExpiredTransit || r.OK || r.Status == ipDestHostUnreachable || r.Status == ipDestNetUnreachable {
+				r := win.Echo(dst, ttl, 32, false, timeout)
+				if r.Status == win.IPTTLExpiredTransit || r.OK || r.Status == win.IPDestHostUnreachable || r.Status == win.IPDestNetUnreachable {
 					if r.From != nil && !r.From.Equal(net.IPv4zero) {
 						h.IP = r.From.String()
 					}
@@ -108,15 +116,15 @@ func traceroute(dst net.IP, maxHops, probes int, timeout time.Duration) TraceRes
 		go func(h *Hop) {
 			defer aw.Done()
 			ip := net.ParseIP(h.IP)
-			a := lookupASN(ip)
+			a := geo.Lookup(ip)
 			h.ASN, h.ASName, h.CC = a.ASN, a.Name, a.Country
-			h.Host = reverseName(ip)
+			h.Host = geo.ReverseName(ip)
 		}(&hops[i])
 	}
 	aw.Wait()
 	res.Hops = hops
 	res.ASPath = asPath(hops)
-	res.Summary = analyzeTrace(res)
+	res.Summary = Analyze(res)
 	res.DurationMs = time.Since(start).Milliseconds()
 	return res
 }
@@ -129,11 +137,7 @@ func asPath(hops []Hop) []string {
 		}
 		label := "AS" + h.ASN
 		if h.ASName != "" {
-			n := h.ASName
-			if i := strings.Index(n, ","); i > 0 {
-				n = n[:i]
-			}
-			label += " " + n
+			label += " " + geo.ShortOrgName(h.ASName)
 		}
 		if h.CC != "" {
 			label += " (" + h.CC + ")"
@@ -148,11 +152,7 @@ func asPath(hops []Hop) []string {
 func hopLabel(h Hop) string {
 	s := fmt.Sprintf("hop %d (%s", h.TTL, h.IP)
 	if h.ASN != "" {
-		n := h.ASName
-		if i := strings.Index(n, ","); i > 0 {
-			n = n[:i]
-		}
-		s += ", AS" + h.ASN + " " + n
+		s += ", AS" + h.ASN + " " + geo.ShortOrgName(h.ASName)
 	}
 	if h.CC != "" {
 		s += ", " + h.CC
@@ -160,9 +160,9 @@ func hopLabel(h Hop) string {
 	return s + ")"
 }
 
-// analyzeTrace finds loss that persists to the destination (real loss, not ICMP
+// Analyze finds loss that persists to the destination (real loss, not ICMP
 // rate-limiting on a single router) and the largest persistent latency jump.
-func analyzeTrace(t TraceResult) string {
+func Analyze(t Result) string {
 	hops := t.Hops
 	if len(hops) == 0 {
 		return "No hops answered."
@@ -222,14 +222,15 @@ func analyzeTrace(t TraceResult) string {
 	return strings.Join(parts, " ")
 }
 
-func traceCGNAT(t TraceResult) (string, string) {
+// CGNAT looks for carrier-grade NAT addresses on the first hops.
+func CGNAT(t Result) (string, string) {
 	privBeyond := ""
 	for i, h := range t.Hops {
 		if i == 0 || i > 4 || h.IP == "" {
 			continue
 		}
 		ip := net.ParseIP(h.IP)
-		if cgnatNet.Contains(ip) {
+		if win.CGNATNet.Contains(ip) {
 			return "yes", fmt.Sprintf("Hop %d is %s (100.64.0.0/10, the carrier-grade NAT range).", h.TTL, h.IP)
 		}
 		if ip.IsPrivate() && privBeyond == "" {
