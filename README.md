@@ -10,10 +10,12 @@ Network Warden is a small Windows app that sits in the system tray and checks yo
 - Windows 10 22H2 or Windows 11.
 
 > **Beta.** Version 2 is a complete rewrite of NetPulse. Please report problems on the [issues page](https://github.com/luvariox/network-warden/issues).
+>
+> **[⬇ Download Network Warden 2.0.0 beta 1 (NetworkWarden.exe)](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.1/NetworkWarden.exe)** · [release notes and checksum](https://github.com/luvariox/network-warden/releases/tag/v2.0.0-beta.1) · unsigned, see step 2 below
 
 ## Getting started
 
-1. Download `NetworkWarden.exe` from the [latest release](https://github.com/luvariox/network-warden/releases).
+1. Download [`NetworkWarden.exe`](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.1/NetworkWarden.exe) (beta 1). Newer versions, when there are any, are on the [releases page](https://github.com/luvariox/network-warden/releases).
 2. Run it. The beta isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info → Run anyway**. You can check the file against `SHA256SUMS.txt` in the release.
 3. A short setup wizard opens in your browser (about a minute). After that, click the tray icon any time to open the dashboard.
 
