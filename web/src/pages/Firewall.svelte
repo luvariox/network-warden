@@ -8,7 +8,7 @@
   interface AppConns { name: string; path: string; pids: number[]; conns: Conn[]; listening: number; system: boolean }
   interface Rule { name: string; action: string; path: string; created: number; expires?: number; strict?: boolean }
   interface KnownApp { path: string; name: string; firstSeen: number; lastSeen: number }
-  interface FwStatus { helper: { installed: boolean; running: boolean; version?: string; error?: string; strict: boolean; pendingRevert?: number }; rules: Rule[] | null; elevated: boolean }
+  interface FwStatus { helper: { installed: boolean; running: boolean; version?: string; error?: string; strict: boolean; pendingRevert?: number }; rules: Rule[] | null; elevated: boolean; helperVersion: string }
 
   const s = $derived(live.state!)
   let apps = $state<AppConns[]>([])
@@ -108,6 +108,9 @@
       <p class="muted">Checking…</p>
     {:else if ready}
       <p><span class="pill ok">Installed and running</span> {#if helper.strict}<span class="pill warn">Strict mode</span>{/if}</p>
+      {#if helper.version !== status?.helperVersion}
+        <div class="banner warn" style="margin-bottom:8px"><div style="flex:1">This version of Network Warden comes with an updated helper. Windows will ask for administrator approval once.</div><button class="small primary" onclick={install} disabled={!!busy}>Update helper</button></div>
+      {/if}
       <p class="muted">A small Windows service that makes firewall changes for you. It only accepts requests from your Windows account and logs every action.</p>
       <div class="row">
         <button class="small" onclick={() => act('restore', '/api/firewall/restore', {}, 'All Network Warden rules removed')} disabled={!!busy}>Remove all my rules</button>
@@ -203,7 +206,7 @@
                   <td class="mono">{c.remoteIp}:{c.remotePort} <small class="muted">{c.proto}</small></td>
                   <td>{c.org || '…'} {#if c.cc}<small class="muted">{c.cc}</small>{/if}</td>
                   <td class="muted">{c.state.replace('-', ' ')}</td>
-                  <td style="text-align:right">{#if ready && c.proto === 'tcp' && c.state === 'established'}<button class="small ghost" onclick={() => act('c', '/api/firewall/close', c, 'Connection closed')}>Close</button>{/if}</td>
+                  <td style="text-align:right">{#if ready && c.proto === 'tcp' && c.state === 'established'}{#if c.remoteIp.includes(':')}<small class="muted" title="Windows can only close IPv4 connections directly. Block the app instead.">IPv6</small>{:else}<button class="small ghost" onclick={() => act('c', '/api/firewall/close', c, 'Connection closed')}>Close</button>{/if}{/if}</td>
                 </tr>
               {/each}
             </tbody>

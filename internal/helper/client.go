@@ -23,7 +23,7 @@ const (
 	PipeName    = `\\.\pipe\NetworkWardenHelper`
 	RuleGroup   = "Network Warden"
 	RulePrefix  = "Network Warden: "
-	Version     = "1"
+	Version     = "3" // bump whenever the helper changes, so the app offers an update
 )
 
 // Request is one command sent to the helper.

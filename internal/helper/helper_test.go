@@ -76,3 +76,56 @@ func TestPathsAreNotFromEnvironment(t *testing.T) {
 		t.Fatal("helper data must live inside the admin-only install folder")
 	}
 }
+
+func TestAddRulesScriptHandlesEachItem(t *testing.T) {
+	// run the real script with the firewall cmdlet swapped for a harmless echo
+	script := strings.Replace(addRulesScript, "New-NetFirewallRule", "& { param($DisplayName,$Group,$Direction,$Action,$Program,$Profile,$Description) \"$DisplayName|$Program|$Action|$Group\" }", 1)
+	script = strings.Replace(script, "| Out-Null", "", 1)
+	script = strings.NewReplacer("-DisplayName ", "", "-Group ", "", "-Direction ", "", "-Action ", "", "-Program ", "", "-Profile ", "", "-Description ", "").Replace(script)
+	list := `[{"N":"Network Warden: allow a.exe (strict)","P":"C:\\A\\a.exe"},{"N":"Network Warden: allow b'; Remove-Item x #.exe","P":"C:\\B\\b.exe"}]`
+	out, err := ps(script, map[string]string{"LIST": list, "GROUP": RuleGroup, "ACTION": "Allow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.ReplaceAll(out, "\r", ""), "\n")
+	if len(lines) != 2 || lines[0] != `Network Warden: allow a.exe (strict)|C:\A\a.exe|Allow|Network Warden` ||
+		lines[1] != `Network Warden: allow b'; Remove-Item x #.exe|C:\B\b.exe|Allow|Network Warden` {
+		t.Fatalf("%q", lines)
+	}
+}
+
+// stubs that stand in for the firewall cmdlets (PowerShell functions win over cmdlets)
+const fakeFirewall = `function Get-NetFirewallRule { param($Group, $ErrorAction) if ($env:NW_FAKE -eq '') { throw 'No MSFT_NetFirewallRule objects found' }; $env:NW_FAKE -split ',' | ForEach-Object { [pscustomobject]@{ DisplayName = $_ } } }; ` +
+	`function Remove-NetFirewallRule { process { 'removed ' + $_.DisplayName } }; `
+
+func TestRemoveRulesScript(t *testing.T) {
+	run := func(existing, list, all string) string {
+		out, err := ps(fakeFirewall+removeRulesScript, map[string]string{"FAKE": existing, "LIST": list, "GROUP": RuleGroup, "ALL": all})
+		if err != nil {
+			t.Fatalf("existing=%q list=%s: %v", existing, list, err)
+		}
+		return strings.ReplaceAll(out, "\r", "")
+	}
+	if got := run("a,b,c", `["a","c"]`, "0"); got != "removed a\nremoved c" {
+		t.Fatalf("%q", got)
+	}
+	if got := run("a", `["gone"]`, "0"); got != "" { // already removed: not an error
+		t.Fatalf("%q", got)
+	}
+	if got := run("", `["a"]`, "0"); got != "" { // empty group (Windows throws): not an error
+		t.Fatalf("%q", got)
+	}
+	if got := run("x,y", `[]`, "1"); got != "removed x\nremoved y" {
+		t.Fatalf("%q", got)
+	}
+	if got := run("a", `["a"]`, "0"); got != "removed a" { // single-item list
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestStrictRuleNamesUniquePerPath(t *testing.T) {
+	a, b := pathTag(`C:\Program Files\A\claude.exe`), pathTag(`C:\Users\x\B\claude.exe`)
+	if a == b || pathTag(`C:\A\x.exe`) != pathTag(`c:\a\X.EXE`) {
+		t.Fatal(a, b)
+	}
+}

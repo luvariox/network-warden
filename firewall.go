@@ -287,7 +287,7 @@ func (e *Engine) registerFirewallRoutes(api, post func(string, http.HandlerFunc)
 				rules = resp.Rules
 			}
 		}
-		writeJSON(w, map[string]any{"helper": st, "rules": rules, "elevated": win.IsElevated()})
+		writeJSON(w, map[string]any{"helper": st, "rules": rules, "elevated": win.IsElevated(), "helperVersion": helper.Version})
 	})
 	post("/api/helper/install", func(w http.ResponseWriter, r *http.Request) {
 		sid, err := helper.CurrentUserSID()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log"
 	"net"
@@ -86,10 +87,13 @@ func addRules(names, programs []string, action string) error {
 		items[i] = item{names[i], programs[i]}
 	}
 	list, _ := json.Marshal(items)
-	_, err := ps(`$env:NW_LIST | ConvertFrom-Json | ForEach-Object { New-NetFirewallRule -DisplayName $_.N -Group $env:NW_GROUP -Direction Outbound -Action $env:NW_ACTION -Program $_.P -Profile Any -Description 'Created by Network Warden' | Out-Null }`,
-		map[string]string{"LIST": string(list), "GROUP": RuleGroup, "ACTION": action})
+	_, err := ps(addRulesScript, map[string]string{"LIST": string(list), "GROUP": RuleGroup, "ACTION": action})
 	return err
 }
+
+// The parentheses matter: Windows PowerShell 5.1 passes a parsed JSON array down
+// the pipeline as one object unless it is enumerated first.
+const addRulesScript = `($env:NW_LIST | ConvertFrom-Json) | ForEach-Object { New-NetFirewallRule -DisplayName $_.N -Group $env:NW_GROUP -Direction Outbound -Action $env:NW_ACTION -Program $_.P -Profile Any -Description 'Created by Network Warden' | Out-Null }`
 
 func addRule(name, action, program string) error {
 	_, err := ps(`New-NetFirewallRule -DisplayName $env:NW_NAME -Group $env:NW_GROUP -Direction Outbound -Action $env:NW_ACTION -Program $env:NW_PATH -Profile Any -Description 'Created by Network Warden' | Out-Null`,
@@ -97,14 +101,26 @@ func addRule(name, action, program string) error {
 	return err
 }
 
-func removeRule(name string) error {
-	_, err := ps(`Get-NetFirewallRule -DisplayName $env:NW_NAME -ErrorAction SilentlyContinue | Where-Object { $_.Group -eq $env:NW_GROUP } | Remove-NetFirewallRule`,
-		map[string]string{"NAME": name, "GROUP": RuleGroup})
+// removeRulesScript deletes our rules whose names are in NW_LIST (or all of
+// them when NW_ALL=1). Rules that are already gone are not an error: Windows
+// reports an empty group as a failure, which is caught here.
+const removeRulesScript = `$names = ($env:NW_LIST | ConvertFrom-Json); ` +
+	`try { $rules = @(Get-NetFirewallRule -Group $env:NW_GROUP -ErrorAction Stop) } catch { $rules = @() }; ` +
+	`$rules | Where-Object { $env:NW_ALL -eq '1' -or $names -contains $_.DisplayName } | Remove-NetFirewallRule`
+
+func removeRules(names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	list, _ := json.Marshal(names)
+	_, err := ps(removeRulesScript, map[string]string{"LIST": string(list), "GROUP": RuleGroup, "ALL": "0"})
 	return err
 }
 
+func removeRule(name string) error { return removeRules([]string{name}) }
+
 func removeAllRules() error {
-	_, err := ps(`Get-NetFirewallRule -Group $env:NW_GROUP -ErrorAction SilentlyContinue | Remove-NetFirewallRule`, map[string]string{"GROUP": RuleGroup})
+	_, err := ps(removeRulesScript, map[string]string{"LIST": "[]", "GROUP": RuleGroup, "ALL": "1"})
 	return err
 }
 
@@ -161,6 +177,13 @@ func validProgram(p string) (string, error) {
 		return "", errors.New("program not found: " + p)
 	}
 	return p, nil
+}
+
+// pathTag tells apart programs with the same file name (e.g. two claude.exe).
+func pathTag(p string) string {
+	h := fnv.New32a()
+	h.Write([]byte(strings.ToLower(p)))
+	return fmt.Sprintf("#%06x", h.Sum32()&0xffffff)
 }
 
 func ruleName(action, program string, minutes int) string {
@@ -311,7 +334,7 @@ func (s *server) strictOn(allow []string, revertSec int) error {
 	s.save() // saved before any change, so a crash can always be undone
 	var names []string
 	for _, p := range progs {
-		name := RulePrefix + "allow " + filepath.Base(p) + " (strict)"
+		name := RulePrefix + "allow " + filepath.Base(p) + " (strict) " + pathTag(p)
 		names = append(names, name)
 		s.st.Rules = append(s.st.Rules, Rule{Name: name, Action: "allow", Path: p, Created: time.Now().UnixMilli(), Strict: true})
 	}
@@ -364,18 +387,30 @@ func (s *server) strictOff() error {
 			setOutbound(prof, "NotConfigured")
 		}
 	}
-	keep := s.st.Rules[:0]
+	policyOK := firstErr == nil
+	var strictNames []string
 	for _, r := range s.st.Rules {
 		if r.Strict {
-			if err := removeRule(r.Name); err != nil && firstErr == nil {
-				firstErr = err
-			}
-			continue
+			strictNames = append(strictNames, r.Name)
 		}
-		keep = append(keep, r)
 	}
-	s.st.Rules = keep
-	if firstErr == nil {
+	if err := removeRules(strictNames); err != nil {
+		log.Printf("  removing strict-mode rules: %v", err)
+		if firstErr == nil {
+			firstErr = err
+		}
+	} else {
+		keep := s.st.Rules[:0]
+		for _, r := range s.st.Rules {
+			if !r.Strict {
+				keep = append(keep, r)
+			}
+		}
+		s.st.Rules = keep
+	}
+	// strict mode is off once the normal firewall policy is back; leftover
+	// rules stay listed and are removed by "Remove all my rules"
+	if policyOK {
 		s.st.Strict, s.st.PrevPolicy = false, nil
 	}
 	s.st.RevertAt = 0
@@ -493,6 +528,8 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 	}
 }
 
+var logFile *os.File
+
 func openLog() {
 	if _, err := os.Stat(InstallDir()); err != nil {
 		return // not installed yet: nothing is created before the folder is secured
@@ -504,6 +541,16 @@ func openLog() {
 			f.Truncate(0)
 		}
 		log.SetOutput(f)
+		logFile = f
+	}
+}
+
+// closeLog releases helper.log so uninstall can delete it.
+func closeLog() {
+	log.SetOutput(io.Discard)
+	if logFile != nil {
+		logFile.Close()
+		logFile = nil
 	}
 }
 
@@ -643,13 +690,21 @@ func uninstall() error {
 		s.Close()
 	}
 	time.Sleep(time.Second)
-	log.SetOutput(io.Discard) // release helper.log so the folder can be removed
-	os.Remove(filepath.Join(InstallDir(), "NetworkWarden.exe"))
-	os.Remove(statePath())
-	os.Remove(filepath.Join(DataDir(), "helper.log"))
-	os.Remove(DataDir())
-	os.Remove(InstallDir())
-	return err
+	if err != nil {
+		return err // keep the log and state so the problem can be looked at
+	}
+	closeLog()
+	var leftovers []string
+	for _, f := range []string{statePath(), statePath() + ".tmp", filepath.Join(DataDir(), "helper.log"), DataDir(),
+		filepath.Join(InstallDir(), "NetworkWarden.exe"), filepath.Join(InstallDir(), "NetworkWarden.exe.new"), InstallDir()} {
+		if e := os.Remove(f); e != nil && !os.IsNotExist(e) {
+			leftovers = append(leftovers, f)
+		}
+	}
+	if len(leftovers) > 0 {
+		return fmt.Errorf("everything was undone, but these files couldn't be deleted: %s", strings.Join(leftovers, ", "))
+	}
+	return nil
 }
 
 func copyFile(src, dst string) error {
