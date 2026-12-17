@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -127,22 +126,23 @@ func Query() Status {
 	return st
 }
 
-// InstallDir is where the helper binary lives (only administrators can write there).
+// InstallDir is where the helper's copy of the program lives (only administrators
+// can write there). The location comes from Windows' known-folder API, not from
+// environment variables a user could change.
 func InstallDir() string {
-	pf := os.Getenv("ProgramFiles")
-	if pf == "" {
+	pf, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+	if err != nil || pf == "" {
 		pf = `C:\Program Files`
 	}
 	return filepath.Join(pf, "Network Warden")
 }
 
-// DataDir holds the helper's log and state (writable by SYSTEM only).
+// DataDir holds the helper's state and log. It sits inside InstallDir because only
+// administrators can create folders under Program Files, so a normal user can't
+// prepare it in advance. (Anyone can pre-create a folder under ProgramData and
+// would then own it, which could redirect the service's file writes.)
 func DataDir() string {
-	pd := os.Getenv("ProgramData")
-	if pd == "" {
-		pd = `C:\ProgramData`
-	}
-	return filepath.Join(pd, "Network Warden")
+	return filepath.Join(InstallDir(), "data")
 }
 
 // CurrentUserSID returns the SID of the user running this process.

@@ -51,7 +51,7 @@ Blocking apps needs administrator rights, but Network Warden itself never runs a
 
 - It lives in `C:\Program Files\Network Warden` and only accepts requests from your Windows account, through a named pipe.
 - It does a short, fixed list of things (block or allow a program, close a connection, strict mode, remove its rules) and checks every request.
-- It only uses Windows Defender Firewall rules in the "Network Warden" group. Every rule is listed in the app, and actions are logged in `C:\ProgramData\Network Warden\helper.log`.
+- It only uses Windows Defender Firewall rules in the "Network Warden" group. Every rule is listed in the app, and actions are logged in `C:\Program Files\Network Warden\data\helper.log`.
 - Strict mode undoes itself after 60 seconds unless you confirm the internet still works.
 - **Uninstall helper** on the Firewall page removes the service and every rule it made.
 

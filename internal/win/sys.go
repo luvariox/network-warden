@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -106,7 +107,7 @@ func ConnectionCost() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	script := `$p=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,ContentType=WindowsRuntime]::GetInternetConnectionProfile();if($p){$p.GetConnectionCost().NetworkCostType}else{'none'}`
-	out, err := HiddenCommand(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+	out, err := HiddenCommand(ctx, filepath.Join(windowsDir(), `System32\WindowsPowerShell\v1.0\powershell.exe`), "-NoProfile", "-NonInteractive", "-Command", script).Output()
 	if err != nil {
 		return "unknown"
 	}
@@ -125,4 +126,12 @@ func ConnectionCost() string {
 func ComputerName() string {
 	n, _ := os.Hostname()
 	return n
+}
+
+// windowsDir comes from the system, not from an environment variable.
+func windowsDir() string {
+	if d, err := windows.GetSystemWindowsDirectory(); err == nil && d != "" {
+		return d
+	}
+	return `C:\Windows`
 }

@@ -15,7 +15,9 @@ func TestValidProgram(t *testing.T) {
 	if p, err := validProgram("System"); err != nil || p != "System" {
 		t.Fatal("System must be accepted")
 	}
-	bad := []string{"notepad.exe", `C:\Windows\*.exe`, `C:\nope\missing.exe`, `C:\Windows\win.ini`, `C:\Windows`, "C:\\a\"b.exe", "C:\\x.exe\r\nNew-NetFirewallRule"}
+	bad := []string{`\\attacker\share\x.exe`, `\\?\C:\Windows\notepad.exe`, `\\.\C:\Windows\notepad.exe`, `//attacker/share/x.exe`,
+		`C:Windows\notepad.exe`, `C:\Windows\notepad.exe:evil.exe`, "C:\\Windows\\notepad.exe\x00.txt", `C:\Windows\..\..\x.exe`,
+		"notepad.exe", `C:\Windows\*.exe`, `C:\nope\missing.exe`, `C:\Windows\win.ini`, `C:\Windows`, "C:\\a\"b.exe", "C:\\x.exe\r\nNew-NetFirewallRule"}
 	for _, b := range bad {
 		if _, err := validProgram(b); err == nil {
 			t.Errorf("accepted %q", b)
@@ -58,5 +60,19 @@ func TestHandleRejectsUnknownAndForeignRules(t *testing.T) {
 	}
 	if r := s.handle(Request{Cmd: "version"}); !r.OK || r.Version != Version {
 		t.Fatal("version")
+	}
+}
+
+func TestPathsAreNotFromEnvironment(t *testing.T) {
+	t.Setenv("ProgramFiles", `C:\Users\Public\evil`)
+	t.Setenv("ProgramData", `C:\Users\Public\evil`)
+	t.Setenv("SystemRoot", `C:\Users\Public\evil`)
+	for _, p := range []string{InstallDir(), DataDir(), systemRoot()} {
+		if strings.Contains(p, "evil") {
+			t.Fatalf("path taken from the environment: %s", p)
+		}
+	}
+	if !strings.HasPrefix(DataDir(), InstallDir()) {
+		t.Fatal("helper data must live inside the admin-only install folder")
 	}
 }

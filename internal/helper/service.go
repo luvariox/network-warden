@@ -59,7 +59,7 @@ func (s *server) save() {
 // ---------- PowerShell (values only ever passed through environment variables) ----------
 
 func ps(script string, env map[string]string) (string, error) {
-	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`),
+	cmd := exec.Command(filepath.Join(systemRoot(), `System32\WindowsPowerShell\v1.0\powershell.exe`),
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "$ErrorActionPreference='Stop'; "+script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.Env = os.Environ()
@@ -75,6 +75,20 @@ func ps(script string, env map[string]string) (string, error) {
 		return "", fmt.Errorf("%v: %s", err, msg)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// addRules creates many rules with one PowerShell start (each start takes about a
+// second, so one per rule would be far too slow for strict mode).
+func addRules(names, programs []string, action string) error {
+	type item struct{ N, P string }
+	items := make([]item, len(names))
+	for i := range names {
+		items[i] = item{names[i], programs[i]}
+	}
+	list, _ := json.Marshal(items)
+	_, err := ps(`$env:NW_LIST | ConvertFrom-Json | ForEach-Object { New-NetFirewallRule -DisplayName $_.N -Group $env:NW_GROUP -Direction Outbound -Action $env:NW_ACTION -Program $_.P -Profile Any -Description 'Created by Network Warden' | Out-Null }`,
+		map[string]string{"LIST": string(list), "GROUP": RuleGroup, "ACTION": action})
+	return err
 }
 
 func addRule(name, action, program string) error {
@@ -124,18 +138,26 @@ func setOutbound(profile, value string) error {
 
 // ---------- validation ----------
 
+// localPath matches a drive-letter path such as C:\Apps\x.exe. Network paths
+// (\\server\share) and device paths (\\?\, \\.\) are refused: the helper runs as
+// SYSTEM, and touching a network path would make the PC sign in to that server.
+var localPath = regexp.MustCompile(`^[A-Za-z]:\\[^\\]`)
+
 func validProgram(p string) (string, error) {
 	if p == "System" {
 		return p, nil
 	}
-	if !filepath.IsAbs(p) || strings.ContainsAny(p, "*?\"<>|\r\n") {
-		return "", errors.New("program must be a full path")
+	if !localPath.MatchString(p) || strings.ContainsAny(p, "*?\"<>|\r\n\x00") || strings.Contains(p[2:], ":") {
+		return "", errors.New("program must be a full path on this PC")
 	}
 	p = filepath.Clean(p)
 	if !strings.EqualFold(filepath.Ext(p), ".exe") {
 		return "", errors.New("only .exe programs can be blocked or allowed")
 	}
-	if st, err := os.Stat(p); err != nil || st.IsDir() {
+	if !localPath.MatchString(p) { // still local after cleaning
+		return "", errors.New("program must be a full path on this PC")
+	}
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
 		return "", errors.New("program not found: " + p)
 	}
 	return p, nil
@@ -248,8 +270,15 @@ func (s *server) handle(req Request) Response {
 }
 
 // essentials stay allowed in strict mode so Windows keeps working.
+func systemRoot() string {
+	if d, err := windows.GetSystemWindowsDirectory(); err == nil && d != "" {
+		return d
+	}
+	return `C:\Windows`
+}
+
 func essentials() []string {
-	root := os.Getenv("SystemRoot")
+	root := systemRoot()
 	list := []string{"System", filepath.Join(root, `System32\svchost.exe`), filepath.Join(root, `System32\lsass.exe`),
 		filepath.Join(root, `System32\services.exe`), filepath.Join(InstallDir(), "NetworkWarden.exe")}
 	if exe, err := os.Executable(); err == nil {
@@ -280,14 +309,16 @@ func (s *server) strictOn(allow []string, revertSec int) error {
 	s.st.PrevPolicy, s.st.Strict = prev, true
 	s.st.RevertAt = time.Now().Add(time.Duration(revertSec) * time.Second).UnixMilli()
 	s.save() // saved before any change, so a crash can always be undone
+	var names []string
 	for _, p := range progs {
 		name := RulePrefix + "allow " + filepath.Base(p) + " (strict)"
-		if err := addRule(name, "Allow", p); err != nil {
-			return err
-		}
+		names = append(names, name)
 		s.st.Rules = append(s.st.Rules, Rule{Name: name, Action: "allow", Path: p, Created: time.Now().UnixMilli(), Strict: true})
 	}
-	s.save()
+	s.save() // recorded first, so strict-off removes them even if creation stops halfway
+	if err := addRules(names, progs, "Allow"); err != nil {
+		return err
+	}
 	for prof := range prev {
 		if err := setOutbound(prof, "Block"); err != nil {
 			return err
@@ -463,6 +494,9 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 }
 
 func openLog() {
+	if _, err := os.Stat(InstallDir()); err != nil {
+		return // not installed yet: nothing is created before the folder is secured
+	}
 	os.MkdirAll(DataDir(), 0o755)
 	f, err := os.OpenFile(filepath.Join(DataDir(), "helper.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err == nil {
@@ -508,6 +542,7 @@ func Main(mode, sid string) int {
 			win.MessageBox("Network Warden", "The firewall helper couldn't be installed:\n"+err.Error())
 			return 1
 		}
+		openLog()
 		log.Printf("installed for %s", sid)
 		return 0
 	case "uninstall":
@@ -539,6 +574,9 @@ func install(sid string) error {
 	}
 	if err := protectDir(dir); err != nil {
 		return fmt.Errorf("securing %s: %w", dir, err)
+	}
+	if err := os.MkdirAll(DataDir(), 0o755); err != nil {
+		return err
 	}
 	if err := protectDir(DataDir()); err != nil {
 		return fmt.Errorf("securing %s: %w", DataDir(), err)
@@ -605,9 +643,12 @@ func uninstall() error {
 		s.Close()
 	}
 	time.Sleep(time.Second)
+	log.SetOutput(io.Discard) // release helper.log so the folder can be removed
 	os.Remove(filepath.Join(InstallDir(), "NetworkWarden.exe"))
-	os.Remove(InstallDir())
 	os.Remove(statePath())
+	os.Remove(filepath.Join(DataDir(), "helper.log"))
+	os.Remove(DataDir())
+	os.Remove(InstallDir())
 	return err
 }
 

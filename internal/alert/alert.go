@@ -200,10 +200,20 @@ type PermanentError struct{ Err error }
 
 func (p PermanentError) Error() string { return p.Err.Error() }
 
+// hideURL drops the address from network errors: Telegram bot tokens and
+// Discord/ntfy/webhook keys are part of the URL and must not reach logs or the dashboard.
+func hideURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s failed: %w", strings.ToLower(ue.Op), ue.Err)
+	}
+	return err
+}
+
 func post(ctx context.Context, u, ctype string, body []byte, headers map[string]string) error {
 	req, err := http.NewRequestWithContext(ctx, "POST", u, bytes.NewReader(body))
 	if err != nil {
-		return PermanentError{err}
+		return PermanentError{errors.New("invalid address")}
 	}
 	req.Header.Set("Content-Type", ctype)
 	req.Header.Set("User-Agent", "NetworkWarden/2.0")
@@ -214,7 +224,7 @@ func post(ctx context.Context, u, ctype string, body []byte, headers map[string]
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err // network error: retry later
+		return hideURL(err) // network error: retry later
 	}
 	defer resp.Body.Close()
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))

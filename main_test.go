@@ -269,6 +269,7 @@ func TestServerGuards(t *testing.T) {
 	h := e.Handler(8642)
 	do := func(method, host, path string, hdr bool, body string) int {
 		r := httptest.NewRequest(method, "http://"+host+path, strings.NewReader(body))
+		r.RemoteAddr = simBrowser
 		r.Host = host
 		if hdr {
 			r.Header.Set(csrfHeader, "1")
@@ -301,6 +302,7 @@ func TestServerConfigMasksSecrets(t *testing.T) {
 	c.Notify.Channels = append(c.Notify.Channels, alertChannel("telegram", "123:ABC", "42"))
 	body, _ := json.Marshal(c)
 	r := httptest.NewRequest("POST", "http://127.0.0.1:8642/api/config", bytes.NewReader(body))
+	r.RemoteAddr = simBrowser
 	r.Host = "127.0.0.1:8642"
 	r.Header.Set(csrfHeader, "1")
 	w := httptest.NewRecorder()
@@ -323,6 +325,7 @@ func TestServerConfigMasksSecrets(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &back)
 	body, _ = json.Marshal(back)
 	r = httptest.NewRequest("POST", "http://127.0.0.1:8642/api/config", bytes.NewReader(body))
+	r.RemoteAddr = simBrowser
 	r.Host = "127.0.0.1:8642"
 	r.Header.Set(csrfHeader, "1")
 	h.ServeHTTP(httptest.NewRecorder(), r)

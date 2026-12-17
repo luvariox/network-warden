@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -35,6 +36,30 @@ type server struct {
 	port     int
 	mu       sync.Mutex
 	sessions map[string]time.Time
+	fails    map[string][]time.Time // recent wrong passwords per client address (slows down guessing)
+	loginMu  sync.Mutex             // one password check at a time
+}
+
+// loginWait says how long to refuse sign-in after repeated wrong passwords:
+// 5 free attempts per 15 minutes, then 30 s, 1 min, 2 min ... up to 15 min.
+func loginWait(fails []time.Time, now time.Time) time.Duration {
+	var recent []time.Time
+	for _, t := range fails {
+		if now.Sub(t) < 15*time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) < 5 {
+		return 0
+	}
+	d := 30 * time.Second << min(len(recent)-5, 5)
+	if d > 15*time.Minute {
+		d = 15 * time.Minute
+	}
+	if w := recent[len(recent)-1].Add(d).Sub(now); w > 0 {
+		return w
+	}
+	return 0
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -63,15 +88,33 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// hashPassword uses a salted SHA-256 (the dashboard is local; this only stops casual access).
+const pbkdf2Iter = 310000
+
+// hashPassword uses PBKDF2-SHA256 with a random salt, so a copied settings file
+// doesn't make the password easy to recover.
 func hashPassword(pw string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	h := sha256.Sum256(append(salt, []byte(pw)...))
-	return hex.EncodeToString(salt) + ":" + hex.EncodeToString(h[:])
+	k, _ := pbkdf2.Key(sha256.New, pw, salt, pbkdf2Iter, 32)
+	return fmt.Sprintf("pbkdf2$%d$%s$%s", pbkdf2Iter, hex.EncodeToString(salt), hex.EncodeToString(k))
 }
 
 func checkPassword(stored, pw string) bool {
+	if rest, ok := strings.CutPrefix(stored, "pbkdf2$"); ok {
+		parts := strings.Split(rest, "$")
+		if len(parts) != 3 {
+			return false
+		}
+		iter, err := strconv.Atoi(parts[0])
+		salt, err2 := hex.DecodeString(parts[1])
+		want, err3 := hex.DecodeString(parts[2])
+		if err != nil || err2 != nil || err3 != nil || iter < 1000 || iter > 10000000 || len(want) == 0 {
+			return false
+		}
+		k, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
+		return err == nil && subtle.ConstantTimeCompare(k, want) == 1
+	}
+	// older salted SHA-256 format (upgraded at the next successful sign-in)
 	s, h, ok := strings.Cut(stored, ":")
 	if !ok {
 		return false
@@ -99,6 +142,38 @@ func (s *server) authed(r *http.Request) bool {
 	return ok && time.Now().Before(exp)
 }
 
+// peerAllowed: connections from this PC must come from a program running as the
+// same Windows user (other accounts on a shared PC can reach 127.0.0.1 too).
+// LAN clients are covered by the password, which LAN access requires.
+func (s *server) peerAllowed(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return localPeerIsMe(remoteAddr, s.port)
+	}
+	// other computers only with LAN access on, and only from the local network,
+	// never the internet (e.g. over IPv6)
+	return s.e.Config().Dashboard.AllowLAN && (ip.IsPrivate() || ip.IsLinkLocalUnicast())
+}
+
+// localPeerIsMe is a variable so tests can simulate a browser connection.
+var localPeerIsMe = win.LocalPeerIsMe
+
+// clientKey groups sign-in attempts: this PC is one client, others by address.
+func clientKey(remoteAddr string) string {
+	host, _, _ := net.SplitHostPort(remoteAddr)
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return "local"
+	}
+	return host
+}
+
 func (s *server) hostAllowed(host string) bool {
 	h, p, err := net.SplitHostPort(host)
 	if err != nil || p != strconv.Itoa(s.port) {
@@ -123,6 +198,10 @@ func (e *Engine) Handler(port int) http.Handler {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if !s.hostAllowed(r.Host) {
 				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			if !s.peerAllowed(r.RemoteAddr) {
+				jsonErr(w, http.StatusForbidden, "This dashboard belongs to another Windows account on this PC.")
 				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get(csrfHeader) != "1" {
@@ -178,17 +257,59 @@ func (e *Engine) Handler(port int) http.Handler {
 		if !readJSON(w, r, &in) {
 			return
 		}
+		s.loginMu.Lock()
+		defer s.loginMu.Unlock()
+		client := clientKey(r.RemoteAddr)
+		s.mu.Lock()
+		wait := loginWait(s.fails[client], time.Now())
+		if all := s.fails["*lan"]; client != "local" && len(all) >= 20 { // many addresses guessing together
+			wait = max(wait, loginWait(all[len(all)-5:], time.Now()))
+		}
+		s.mu.Unlock()
+		if wait > 0 {
+			jsonErr(w, http.StatusTooManyRequests, fmt.Sprintf("Too many wrong passwords. Try again in %s.", humanDur(wait.Round(time.Second))))
+			return
+		}
 		cfg := e.Config()
-		if !checkPassword(cfg.Dashboard.PasswordHash, in.Password) {
+		if cfg.Dashboard.PasswordHash == "" || !checkPassword(cfg.Dashboard.PasswordHash, in.Password) {
 			time.Sleep(time.Second)
+			s.mu.Lock()
+			if s.fails == nil || len(s.fails) > 1000 {
+				s.fails = map[string][]time.Time{}
+			}
+			keys := []string{client}
+			if client != "local" {
+				keys = append(keys, "*lan")
+			}
+			for _, k := range keys {
+				f := append(s.fails[k], time.Now())
+				if len(f) > 50 {
+					f = f[len(f)-50:]
+				}
+				s.fails[k] = f
+			}
+			s.mu.Unlock()
+			e.addEvent(store.Event{Level: "warn", Kind: "security", Layer: "security", Key: "login", Title: "Wrong dashboard password", Detail: "From " + r.RemoteAddr})
 			jsonErr(w, 401, "Wrong password")
 			return
 		}
-		tok := make([]byte, 24)
+		if !strings.HasPrefix(cfg.Dashboard.PasswordHash, "pbkdf2$") { // upgrade the old format
+			c := cfg.clone()
+			c.Dashboard.PasswordHash = hashPassword(in.Password)
+			e.ApplyConfig(c, true)
+		}
+		tok := make([]byte, 32)
 		rand.Read(tok)
 		id := hex.EncodeToString(tok)
+		now := time.Now()
 		s.mu.Lock()
-		s.sessions[id] = time.Now().Add(30 * 24 * time.Hour)
+		delete(s.fails, client)
+		for k, exp := range s.sessions {
+			if now.After(exp) {
+				delete(s.sessions, k)
+			}
+		}
+		s.sessions[id] = now.Add(30 * 24 * time.Hour)
 		s.mu.Unlock()
 		http.SetCookie(w, &http.Cookie{Name: "nw_session", Value: id, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 		writeJSON(w, map[string]bool{"ok": true})

@@ -112,7 +112,8 @@ func main() {
 	if err != nil {
 		win.MessageBox("Network Warden", "The dashboard couldn't start because no local port was free.\nMonitoring and the tray icon still run.")
 	} else {
-		srv := &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		go srv.Serve(ln)
 	}
 

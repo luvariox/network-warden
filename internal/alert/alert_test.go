@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -128,5 +129,20 @@ func TestNtfyHeaders(t *testing.T) {
 	err := Send(t.Context(), Channel{Kind: "ntfy", Server: srv.URL, Topic: "t"}, Message{Title: "ISP → slow", Body: "details", Level: "warn"})
 	if err != nil || title != "ISP -> slow" || !strings.Contains(body, "details") {
 		t.Fatal(err, title, body)
+	}
+}
+
+func TestNetworkErrorsHideSecrets(t *testing.T) {
+	// nothing listens on port 1: the request fails with a network error
+	err := post(context.Background(), "http://127.0.0.1:1/bot123456:SECRET-TOKEN/sendMessage", "application/json", []byte("{}"), nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "123456") {
+		t.Fatalf("token leaked: %v", err)
+	}
+	err = post(context.Background(), "http://bad host/SECRET", "application/json", nil, nil)
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("token leaked: %v", err)
 	}
 }

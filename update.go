@@ -67,6 +67,9 @@ func (e *Engine) checkUpdate() {
 		if r.Draft || r.Tag == "" {
 			continue
 		}
+		if !strings.HasPrefix(r.URL, "https://github.com/"+repo+"/") { // only ever link to our own releases
+			r.URL = "https://github.com/" + repo + "/releases"
+		}
 		if NewerVersion(strings.TrimPrefix(r.Tag, "v"), appVersion) {
 			info.Available, info.Latest, info.URL = true, strings.TrimPrefix(r.Tag, "v"), r.URL
 			info.Notes = r.Body
