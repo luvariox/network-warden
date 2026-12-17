@@ -75,6 +75,7 @@ type SpeedCfg struct {
 	PlanDownMbps  float64 `json:"planDownMbps"`
 	PlanUpMbps    float64 `json:"planUpMbps"`
 	MonthlyCapMB  float64 `json:"monthlyCapMB"` // 0 = no cap
+	MaxTestMB     float64 `json:"maxTestMB"`    // per test: 0 = automatic by test type, -1 = no limit
 	SkipOnMetered bool    `json:"skipOnMetered"`
 	AllowMLab     bool    `json:"allowMLab"`
 	Streams       int     `json:"streams"` // 0 = auto

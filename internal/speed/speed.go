@@ -36,7 +36,10 @@ type Options struct {
 	Streams       int     // parallel connections (0 = auto: 4, or 8 above 300 Mbps)
 	PlanDownMbps  float64 // used for the data estimate and the report card
 	PlanUpMbps    float64
-	AllowMLab     bool // M-Lab publishes the IP address of every test; opt-in only
+	KnownDownMbps float64 // last measured on this network: makes the estimate realistic
+	KnownUpMbps   float64
+	MaxMB         float64 // hard data limit for the whole test (0 = none)
+	AllowMLab     bool    // M-Lab publishes the IP address of every test; opt-in only
 	Domestic      []Server
 	International []Server
 	PingIP        net.IP // pinged during the test (default 1.1.1.1)
@@ -60,10 +63,11 @@ type Phase struct {
 	Direction   string  `json:"direction"` // down | up
 	Streams     int     `json:"streams"`
 	Mbps        float64 `json:"mbps"`
-	LoadedMs    float64 `json:"loadedMs"`    // median ping while loaded
-	LoadedP90Ms float64 `json:"loadedP90Ms"` // 90th percentile while loaded
-	LossPct     float64 `json:"lossPct"`     // pings lost while loaded
-	Stability   float64 `json:"stability"`   // 0-100, 100 = perfectly steady
+	LoadedMs    float64 `json:"loadedMs"`          // median ping while loaded
+	LoadedP90Ms float64 `json:"loadedP90Ms"`       // 90th percentile while loaded
+	LossPct     float64 `json:"lossPct"`           // pings lost while loaded
+	Stability   float64 `json:"stability"`         // 0-100, 100 = perfectly steady
+	Limited     bool    `json:"limited,omitempty"` // ended early to stay within the data limit
 	Bytes       int64   `json:"bytes"`
 	Error       string  `json:"error,omitempty"`
 }
@@ -155,9 +159,12 @@ func (o Options) Plan() []Phase {
 
 // EstimateMB predicts data use, so the user can decide before starting.
 func (o Options) EstimateMB() float64 {
-	down, up := o.PlanDownMbps, o.PlanUpMbps
+	down, up := o.KnownDownMbps, o.KnownUpMbps
 	if down <= 0 {
-		down = 50
+		down, up = o.PlanDownMbps, o.PlanUpMbps
+	}
+	if down <= 0 {
+		down = 100
 	}
 	if up <= 0 {
 		up = down / 2
@@ -177,6 +184,9 @@ func (o Options) EstimateMB() float64 {
 			d = 10
 		}
 		mb += rate * d / 8
+	}
+	if o.MaxMB > 0 && mb > o.MaxMB {
+		mb = o.MaxMB
 	}
 	return math.Round(mb)
 }
@@ -375,6 +385,14 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 		}
 		ph.Streams = n
 		pg.take()
+		var budget int64
+		if o.MaxMB > 0 {
+			left := int64(o.MaxMB*1e6) - dataBytes.Load()
+			budget = left / int64(len(plan)-i)
+			if budget < 5e6 {
+				budget = 5e6
+			}
+		}
 		var r transferResult
 		switch ph.Provider {
 		case "mlab":
@@ -385,7 +403,7 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 			if ph.Direction == "up" {
 				url = srv.UpURL
 			}
-			r = transfer(ctx, url, ph.Direction == "up", n, dur, &dataBytes, report)
+			r = transfer(ctx, url, ph.Direction == "up", n, dur, budget, &dataBytes, report)
 			// adapt: a very fast line needs more connections to saturate
 			if r.err == nil && ph.Direction == "down" && ph.Streams == streams && r.mbps > 300 && streams < 8 {
 				streams = 8
@@ -398,6 +416,7 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 		ph.LoadedP90Ms = round1(pct(loaded, 0.9))
 		ph.LossPct = round1(loss)
 		ph.Stability = StabilityScore(r.samples)
+		ph.Limited = r.limited
 		if r.err != nil {
 			ph.Error = r.err.Error()
 		}
@@ -469,8 +488,29 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 	if o.PlanDownMbps > 0 {
 		res.PlanPct = math.Round(100 * res.DownMbps / o.PlanDownMbps)
 	}
+	res.sanitize()
 	progress(Progress{Phase: "Done", Fraction: 1, DataMB: res.DataMB})
 	return res
+}
+
+// finite turns NaN/Inf (which JSON can't carry) into 0.
+func finite(v *float64) {
+	if math.IsNaN(*v) || math.IsInf(*v, 0) {
+		*v = 0
+	}
+}
+
+func (r *Result) sanitize() {
+	for _, f := range []*float64{&r.DownMbps, &r.UpMbps, &r.SingleMbps, &r.DomDown, &r.IntlDown, &r.IdleMs, &r.IdleJitter,
+		&r.DownLoaded, &r.UpLoaded, &r.BloatMs, &r.LossPct, &r.Stability, &r.PlanPct, &r.DataMB} {
+		finite(f)
+	}
+	for i := range r.Phases {
+		p := &r.Phases[i]
+		for _, f := range []*float64{&p.Mbps, &p.LoadedMs, &p.LoadedP90Ms, &p.LossPct, &p.Stability} {
+			finite(f)
+		}
+	}
 }
 
 func findServer(o Options, ph Phase) Server {
@@ -499,14 +539,16 @@ type transferResult struct {
 	mbps    float64
 	bytes   int64
 	samples []float64
+	limited bool
 	err     error
 }
 
 type countingReader struct {
-	n   *atomic.Int64
-	tot *atomic.Int64
-	ctx context.Context
-	buf []byte
+	n    *atomic.Int64
+	tot  *atomic.Int64
+	ctx  context.Context
+	buf  []byte
+	over func(int64) bool
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
@@ -514,18 +556,29 @@ func (c *countingReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	n := copy(p, c.buf)
-	c.n.Add(int64(n))
 	c.tot.Add(int64(n))
+	if c.over(c.n.Add(int64(n))) {
+		return n, io.EOF
+	}
 	return n, nil
 }
 
 var errNoData = errors.New("server sent no data")
 
-// transfer saturates the line with n connections for dur and measures throughput,
-// ignoring the first second (TCP slow start).
-func transfer(parent context.Context, url string, upload bool, n int, dur time.Duration, total *atomic.Int64, report func(float64, float64)) transferResult {
+// transfer saturates the line with n connections for dur (or until budget bytes are
+// used, if budget > 0) and measures throughput, ignoring TCP slow start.
+func transfer(parent context.Context, url string, upload bool, n int, dur time.Duration, budget int64, total *atomic.Int64, report func(float64, float64)) transferResult {
 	ctx, cancel := context.WithTimeout(parent, dur)
 	defer cancel()
+	var limited atomic.Bool
+	overBudget := func(c int64) bool {
+		if budget > 0 && c >= budget {
+			limited.Store(true)
+			cancel()
+			return true
+		}
+		return false
+	}
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 32, ForceAttemptHTTP2: false, TLSHandshakeTimeout: 8 * time.Second}}
 	var cnt atomic.Int64
 	var lastErr atomic.Value
@@ -540,7 +593,7 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 			for ctx.Err() == nil {
 				var req *http.Request
 				if upload {
-					body := io.LimitReader(&countingReader{n: &cnt, tot: total, ctx: ctx, buf: chunk}, 25<<20)
+					body := io.LimitReader(&countingReader{n: &cnt, tot: total, ctx: ctx, buf: chunk, over: overBudget}, 25<<20)
 					req, _ = http.NewRequestWithContext(ctx, "POST", url, body)
 					req.Header.Set("Content-Type", "application/octet-stream")
 				} else {
@@ -564,9 +617,9 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 				if !upload {
 					for {
 						m, err := resp.Body.Read(buf)
-						cnt.Add(int64(m))
+						c := cnt.Add(int64(m))
 						total.Add(int64(m))
-						if err != nil {
+						if err != nil || overBudget(c) {
 							break
 						}
 					}
@@ -590,10 +643,16 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 		}
 		now := time.Now()
 		cur := cnt.Load()
-		if warmAt.IsZero() && now.Sub(start) >= time.Second {
+		overBudget(cur)
+		// slow start is over after a second, or sooner on a fast line with a data limit
+		if warmAt.IsZero() && (now.Sub(start) >= time.Second || (budget > 0 && cur >= budget/5)) {
 			warmBytes, warmAt = cur, now
 		}
-		mbps := float64(cur-last) * 8 / now.Sub(lastAt).Seconds() / 1e6
+		dt := now.Sub(lastAt).Seconds()
+		if dt < 0.05 { // too short to measure (and a zero interval would give NaN)
+			continue
+		}
+		mbps := float64(cur-last) * 8 / dt / 1e6
 		if !warmAt.IsZero() && now.After(warmAt) {
 			samples = append(samples, mbps)
 		}
@@ -603,9 +662,12 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 	tk.Stop()
 	wg.Wait()
 	end := time.Now()
-	r := transferResult{bytes: cnt.Load(), samples: samples}
-	if !warmAt.IsZero() && end.Sub(warmAt) > 0 {
+	r := transferResult{bytes: cnt.Load(), samples: samples, limited: limited.Load() && parent.Err() == nil}
+	if !warmAt.IsZero() && end.Sub(warmAt) > 50*time.Millisecond {
 		r.mbps = float64(cnt.Load()-warmBytes) * 8 / end.Sub(warmAt).Seconds() / 1e6
+	}
+	if r.mbps == 0 && r.bytes > 0 && end.Sub(start) > 0 { // finished before slow start was over
+		r.mbps = float64(r.bytes) * 8 / end.Sub(start).Seconds() / 1e6
 	}
 	if r.bytes == 0 {
 		if e, ok := lastErr.Load().(error); ok {

@@ -145,7 +145,7 @@
               <tbody>
                 {#each result.phases as p}
                   <tr>
-                    <td>{p.server} <small class="muted">{p.provider}{p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}</td>
+                    <td>{p.server} <small class="muted">{p.provider}{p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}{#if p.limited}<br /><small class="muted">ended early: data limit reached</small>{/if}</td>
                     <td>{p.direction}</td><td class="num">{p.streams}</td><td class="num">{mbps(p.mbps)}</td>
                     <td class="num">{ms(p.loadedMs)}</td><td class="num">{pct(p.lossPct, 1)}</td><td class="num">{p.stability || '–'}</td>
                   </tr>

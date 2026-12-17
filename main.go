@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -165,16 +166,22 @@ func main() {
 	if (firstRun || !cfg.SetupDone || cfg.OpenDashboardOnStart) && !*background {
 		go func() { time.Sleep(1200 * time.Millisecond); win.OpenURL(url) }()
 	}
-	t.Run() // blocks until Quit
-
-	// orderly shutdown: nothing measured is lost
-	eng.flushMinutes()
-	eng.saveBaselines()
-	eng.saveUsage()
-	eng.addEvent(store.Event{Level: "info", Kind: "start", Title: "Network Warden stopped"})
-	if err := st.Close(); err != nil {
-		log.Printf("close: %v", err)
+	var once sync.Once
+	shutdown := func(why string) {
+		once.Do(func() {
+			// orderly shutdown: nothing measured is lost
+			eng.flushMinutes()
+			eng.saveBaselines()
+			eng.saveUsage()
+			eng.addEvent(store.Event{Level: "info", Kind: "start", Title: "Network Warden stopped", Detail: why})
+			if err := st.Close(); err != nil {
+				log.Printf("close: %v", err)
+			}
+		})
 	}
+	tray.OnEndSession = func() { shutdown("Windows shut down or you signed out") }
+	t.Run() // blocks until Quit
+	shutdown("Quit from the tray")
 }
 
 // loadOrMigrateConfig loads networkwarden.json, or migrates NetPulse's config.json,
@@ -256,7 +263,10 @@ func migrateV1Config(path string, def *Config) (*Config, bool) {
 	}
 	// keep targets the user added themselves (not in the v1 or v2 catalogue)
 	_, cat := catalogue()
-	known := map[string]bool{"bd-amber": true, "bd-dot": true}
+	known := map[string]bool{}
+	for _, id := range v1BuiltinTargets {
+		known[id] = true
+	}
 	for _, t := range cat {
 		known[t.ID] = true
 	}
@@ -286,9 +296,6 @@ func importLegacy(st *store.Store, base, dataDir string) {
 	}
 	for _, d := range legacyDirs(base) {
 		old := filepath.Join(d, "data")
-		if old == dataDir {
-			// same folder: v1 files live next to the new database
-		}
 		if _, err := os.Stat(filepath.Join(old, "events.jsonl")); err != nil {
 			continue
 		}
@@ -305,7 +312,15 @@ func importLegacy(st *store.Store, base, dataDir string) {
 			continue
 		}
 		log.Printf("imported NetPulse data from %s: %+v", old, stats)
-		return
+		break
 	}
 	st.SetMeta("legacy_import_done", "1")
 }
+
+// v1BuiltinTargets are NetPulse's own default servers; only targets the user added
+// themselves are carried over (the v2 catalogue replaces the rest).
+var v1BuiltinTargets = strings.Fields(`bd-amber bd-dot edge-cf edge-google edge-quad9 dns-cf dns-google dns-quad9
+	web-google web-youtube web-cf web-captive in-bom in-del in-blr in-aws sg-vultr sg-hetzner sg-aws jp-vultr jp-aws
+	eu-fra eu-lon eu-hetzner eu-ams eu-ovh eu-aws us-nj us-sjc us-ash us-chi us-aws svc-google svc-youtube
+	svc-facebook svc-whatsapp svc-m365 svc-teams svc-zoom svc-meet svc-github svc-discord svc-ytlive svc-twitch
+	svc-netflix svc-slack game-steam-sgp game-steam-bom game-steam-maa game-steam-hkg game-steam-dxb game-steam-fra game-aws-sg`)

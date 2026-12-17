@@ -86,7 +86,7 @@ func TestMigrateV1Config(t *testing.T) {
 	v1 := `{"dashboardPort":9000,"startWithWindows":true,"retentionDays":45,
 	"notify":{"enabled":true,"onRecovery":false,"onOutage":true,"onLocal":true,"onIsp":true,"onRegions":false,"onServices":true,"onChanges":true,"quietHours":true,"quietStart":"22:00","quietEnd":"06:00","cooldownMin":5},
 	"thresholds":{"windowSec":90,"lossWarn":2,"lossBad":6,"jitterWarn":25,"jitterBad":60,"latFactorWarn":1.5,"latAddWarnMs":20,"latFactorBad":2.5,"latAddBadMs":60,"persistSec":30,"clearSec":60},
-	"targets":[{"id":"bd-amber","name":"Amber","group":"isp","method":"icmp","host":"speedtest.amberit.com.bd","enabled":true},
+	"targets":[{"id":"jp-aws","name":"AWS Tokyo","group":"asia","method":"tcp","host":"dynamodb.ap-northeast-1.amazonaws.com","port":443,"enabled":true},{"id":"bd-amber","name":"Amber","group":"isp","method":"icmp","host":"speedtest.amberit.com.bd","enabled":true},
 	{"id":"custom1","name":"Office VPN","group":"vpn-group","method":"tcp","host":"vpn.example.com","port":443,"enabled":true}]}`
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte(v1), 0o644)
 	c, ok := migrateV1Config(filepath.Join(dir, "config.json"), defaultConfig())
@@ -104,7 +104,7 @@ func TestMigrateV1Config(t *testing.T) {
 		if tg.ID == "custom1" {
 			found = tg.Group == "services"
 		}
-		if tg.ID == "bd-amber" {
+		if tg.ID == "bd-amber" || tg.ID == "jp-aws" {
 			amber = true
 		}
 	}

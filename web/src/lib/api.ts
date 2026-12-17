@@ -79,7 +79,7 @@ export interface AppState { id: string; name: string; category: string; status: 
 export interface EventT { id: number; t: number; level: string; kind: string; key?: string; layer?: string; title: string; detail?: string; durMs?: number; network?: string; data?: any; notes?: Note[] }
 export interface Note { id: number; t: number; eventId?: number; network?: string; text: string }
 export interface SpeedProgress { phase: string; fraction: number; liveMbps: number; liveMs: number; dataMB: number }
-export interface SpeedPhase { server: string; provider: string; domestic: boolean; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; error?: string }
+export interface SpeedPhase { server: string; provider: string; domestic: boolean; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; limited?: boolean; error?: string }
 export interface SpeedResult {
   at: number; network: string; mode: string; trigger: string; downMbps: number; upMbps: number; singleMbps?: number; domesticDownMbps?: number; intlDownMbps?: number
   idleMs: number; idleJitterMs: number; downLoadedMs: number; upLoadedMs: number; bloatMs: number; grade: string; rpm: number; rpmLabel: string; lossUnderLoadPct: number

@@ -341,6 +341,11 @@ func (t *Tray) wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case wmNotify:
 		t.flushNotes()
 		return 0
+	case 0x0016: // WM_ENDSESSION: Windows is shutting down or the user signs out
+		if wp != 0 && OnEndSession != nil {
+			OnEndSession() // must finish before returning: the process ends right after
+		}
+		return 0
 	case wmDestroy:
 		n := t.nid()
 		pShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&n)))
@@ -354,6 +359,9 @@ func (t *Tray) wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	r, _, _ := pDefWindowProcW.Call(hwnd, uintptr(msg), wp, lp)
 	return r
 }
+
+// OnEndSession runs synchronously when Windows shuts down or the user signs out.
+var OnEndSession func()
 
 // Run blocks running the Win32 message loop. Must be called on the main (locked) thread.
 func (t *Tray) Run() {

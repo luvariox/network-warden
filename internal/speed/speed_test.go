@@ -2,7 +2,9 @@ package speed
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -95,5 +97,92 @@ func TestStopEarly(t *testing.T) {
 	res := Run(ctx, Options{Mode: Full, PingIP: net.IPv4(127, 0, 0, 1)}, nil)
 	if !res.Stopped || time.Since(start) > 3*time.Second {
 		t.Fatalf("%+v", res)
+	}
+}
+
+func TestEstimateUsesMeasuredSpeedAndLimit(t *testing.T) {
+	q := Options{Mode: Quick, PlanDownMbps: 50, KnownDownMbps: 900, KnownUpMbps: 400}
+	// 900*6/8 + 400*6/8 = 675 + 300
+	if e := q.EstimateMB(); e != 975 {
+		t.Fatal(e)
+	}
+	q.MaxMB = 400
+	if e := q.EstimateMB(); e != 400 {
+		t.Fatal("estimate must not exceed the limit", e)
+	}
+	if e := (Options{Mode: Quick}).EstimateMB(); e != 113 { // unknown line: assume 100/50 Mbps
+		t.Fatal(e)
+	}
+}
+
+func fastServer(t *testing.T) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			io.Copy(io.Discard, r.Body)
+			return
+		}
+		buf := make([]byte, 64<<10)
+		for i := 0; i < 16000 && r.Context().Err() == nil; i++ { // up to 1 GB
+			if _, err := w.Write(buf); err != nil {
+				return
+			}
+		}
+	}))
+}
+
+func closeFast(s *httptest.Server) {
+	s.CloseClientConnections()
+	s.Close()
+}
+
+func TestDataLimitIsEnforced(t *testing.T) {
+	srv := fastServer(t)
+	defer closeFast(srv)
+	old := Cloudflare
+	Cloudflare = Server{Provider: "test", Name: "local", DownURL: srv.URL + "/down", UpURL: srv.URL + "/up"}
+	defer func() { Cloudflare = old }()
+	res := Run(context.Background(), Options{Mode: Quick, PhaseSec: 5, Streams: 4, MaxMB: 60, PingIP: net.IPv4(127, 0, 0, 1)}, nil)
+	if res.Error != "" || res.DownMbps <= 0 {
+		t.Fatalf("%+v", res)
+	}
+	// localhost moves GB/s, so without the limit this would be many GB
+	if res.DataMB > 60*1.5 {
+		t.Fatalf("used %.0f MB with a 60 MB limit", res.DataMB)
+	}
+	if !res.Phases[0].Limited {
+		t.Fatal("phase not marked as limited")
+	}
+	if _, err := json.Marshal(res); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopDuringTransfer(t *testing.T) {
+	srv := fastServer(t)
+	defer closeFast(srv)
+	old := Cloudflare
+	Cloudflare = Server{Provider: "test", Name: "local", DownURL: srv.URL + "/down", UpURL: srv.URL + "/up"}
+	defer func() { Cloudflare = old }()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan time.Time, 1)
+	go func() {
+		time.Sleep(4500 * time.Millisecond) // 3 s idle ping, then mid-download
+		stopped <- time.Now()
+		cancel()
+	}()
+	res := Run(ctx, Options{Mode: Full, PhaseSec: 20, Streams: 2, PingIP: net.IPv4(127, 0, 0, 1)}, nil)
+	if d := time.Since(<-stopped); d > 2*time.Second {
+		t.Fatalf("took %v to stop", d)
+	}
+	if !res.Stopped || len(res.Phases) > 1 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	r := Result{Stability: math.NaN(), RPMLabel: "x", Phases: []Phase{{Mbps: math.Inf(1)}}}
+	r.sanitize()
+	if _, err := json.Marshal(r); err != nil {
+		t.Fatal(err)
 	}
 }

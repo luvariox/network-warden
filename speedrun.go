@@ -62,7 +62,7 @@ func (s *SpeedManager) options(mode string) speed.Options {
 	cfg := s.e.Config()
 	e := s.e
 	e.mu.RLock()
-	cc := e.net.Country
+	cc, key := e.net.Country, e.net.Key
 	plan := cfg.Speed.PlanDownMbps
 	if p := cfg.netPrefs(e.net.Key).SpeedPlan; p > 0 {
 		plan = p
@@ -73,6 +73,13 @@ func (s *SpeedManager) options(mode string) speed.Options {
 	}
 	o := speed.Options{Mode: speed.Mode(mode), PhaseSec: cfg.Speed.PhaseSec, Streams: cfg.Speed.Streams,
 		PlanDownMbps: plan, PlanUpMbps: cfg.Speed.PlanUpMbps, AllowMLab: cfg.Speed.AllowMLab}
+	o.KnownDownMbps, o.KnownUpMbps = s.knownSpeed(key)
+	switch {
+	case cfg.Speed.MaxTestMB > 0:
+		o.MaxMB = cfg.Speed.MaxTestMB
+	case cfg.Speed.MaxTestMB == 0:
+		o.MaxMB = autoMaxMB[o.Mode]
+	}
 	s.mu.Lock()
 	o.Domestic = s.servers["dom:"+cc]
 	o.International = s.servers["intl"]
@@ -113,6 +120,30 @@ var asian = map[string]bool{"BD": true, "IN": true, "PK": true, "NP": true, "LK"
 	"PH": true, "VN": true, "KH": true, "LA": true, "CN": true, "HK": true, "TW": true, "JP": true, "KR": true, "MN": true, "AU": true, "NZ": true, "MV": true}
 
 // monthMB is the data used by speed tests this calendar month.
+// autoMaxMB is the default data limit per test type (a 1 Gbps line would otherwise
+// use over 1 GB for even the quick test).
+var autoMaxMB = map[speed.Mode]float64{speed.Quick: 400, speed.Standard: 800, speed.Full: 1200}
+
+// knownSpeed is the last measured speed on a network, for a realistic data estimate.
+func (s *SpeedManager) knownSpeed(netKey string) (down, up float64) {
+	s.mu.Lock()
+	if s.last != nil && s.last.Network == netKey && s.last.DownMbps > 0 {
+		down, up = s.last.DownMbps, s.last.UpMbps
+	}
+	s.mu.Unlock()
+	if down > 0 {
+		return
+	}
+	raw, _ := s.e.store.SpeedTests(time.Now().Add(-180*24*time.Hour), time.Now().Add(time.Minute), 50)
+	for _, b := range raw {
+		var r speed.Result
+		if json.Unmarshal(b, &r) == nil && r.Network == netKey && r.DownMbps > 0 {
+			return r.DownMbps, r.UpMbps
+		}
+	}
+	return 0, 0
+}
+
 func (s *SpeedManager) monthMB() float64 {
 	now := time.Now()
 	from := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())

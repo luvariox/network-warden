@@ -1,108 +1,80 @@
-# NetPulse — always-on internet health monitor
+# Network Warden
 
-A single small Windows program (`NetPulse.exe`, ~8 MB, ~25–30 MB RAM, ~0.2% CPU) that sits in the
-system tray, checks your connection layer by layer around the clock, and tells you **where** a
-problem is: your cable, your router, your ISP, the international route, DNS, or one service.
+**Know exactly what's wrong with your internet, and whose fault it is.**
 
-No installer, no admin rights, no internet libraries. The dashboard works even while the internet is down.
+Network Warden is a small Windows app that sits in the system tray and checks your connection around the clock: your PC, your Wi-Fi and router, your ISP, the international links, DNS, and the apps you actually use (Discord, WhatsApp, Telegram, Zoom, Steam and more). When something breaks, it tells you in plain language **where** the problem is and keeps the evidence you need to complain to your ISP.
 
-## Start
+- One `.exe`, no installer, no admin rights, no account, no telemetry. All data stays on your PC.
+- About **8 MB of data per hour** on the recommended level (from 1 MB/h on Minimum).
+- The dashboard works even while the internet is down.
+- Windows 10 22H2 or Windows 11.
 
-1. Put the `NetPulse` folder somewhere permanent, e.g. `C:\Tools\NetPulse` (it keeps its settings and history next to the exe).
-2. Double-click `NetPulse.exe`. A coloured dot appears in the tray (check the `^` overflow area and drag it onto the taskbar to keep it visible).
-3. Click the dot to open the dashboard: <http://127.0.0.1:8642/>
-4. Optional: right-click the dot and tick **Start with Windows**.
+> **Beta.** Version 2 is a complete rewrite of NetPulse. Please report problems on the [issues page](https://github.com/luvariox/network-warden/issues).
 
-Tray colours: **green** all good · **amber** degraded · **red** bad/outage · **grey** starting/paused.
-Right-click for: open dashboard, speed test, pause, notifications on/off, start with Windows, data folder, quit.
+## Getting started
 
-## What it checks
+1. Download `NetworkWarden.exe` from the [latest release](https://github.com/luvariox/network-warden/releases).
+2. Run it. The beta isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info → Run anyway**. You can check the file against `SHA256SUMS.txt` in the release.
+3. A short setup wizard opens in your browser (about a minute). After that, click the tray icon any time to open the dashboard.
 
-| Layer | How | Catches |
-|---|---|---|
-| This PC | Ethernet adapter counters (no traffic) | unplugged cable, link dropping to 100/10 Mbps, cable/port errors, VPN in use |
-| Router | ping every 1 s | LAN/cable/router overload problems |
-| ISP & Bangladesh | ISP's first public router (auto-found), Amber IT and DOT speedtest servers | ISP congestion/faults |
-| Nearest edges | Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9 9.9.9.9 | upstream/IIG problems |
-| DNS | your ISP's DNS servers (auto) + Cloudflare/Google/Quad9, real queries | slow or failing DNS |
-| Web | HTTPS timing (DNS, connect, TLS, first byte) to Google, YouTube, Cloudflare + plain-HTTP check | captive portals, filtering, TLS interception |
-| India, Singapore, East Asia, Europe, US | **fixed-location** servers (Vultr, Hetzner, OVH, AWS) | international routing, submarine cable and peering problems |
-| Services | Google, YouTube, Facebook, WhatsApp, Microsoft 365, Teams, Zoom, Meet, GitHub, Discord, YouTube Live and Twitch ingest | one app unreachable |
-| Games | Steam relays (CS2/Dota 2) in Singapore, Mumbai, Chennai, Hong Kong (+ Dubai, Frankfurt, AWS game region off by default); addresses refreshed daily | game-server latency/loss |
-| Periodic | public IP and ISP (ASN), Cloudflare edge (DAC = Dhaka), NAT type (STUN), carrier-grade NAT, IPv6 health, path MTU, DNS hijacking | changes and hidden misconfigurations |
-| Routes | traceroute to each region every 30 min **and automatically when a problem starts** | where loss/latency begins (hop, network, country), route changes |
-| On demand | speed + **bufferbloat** test (Cloudflare) | lag when the line is busy |
+Coming from **NetPulse**? Your settings and history (minute data, events, speed tests) are moved over automatically the first time Network Warden starts. Quit NetPulse first so they don't both run.
 
-Each target learns its own "normal" latency, separately for each network (office vs home), so
-"degraded" means *worse than usual for you*, not some generic number.
+Tray colours: **green** all good · **amber** degraded · **red** bad / outage · **grey** starting or paused.
 
-## Reading the verdict
+## What it does
 
-The banner names the most upstream problem, for example:
+| | |
+|---|---|
+| **Plain-language diagnosis** | "Your ISP has packet loss since 8:40 pm. Router and Wi-Fi are fine." Each server learns its own normal latency per network, so "slow" means slower than usual *for you*. |
+| **App checks** | Each app is checked the way it connects: messages, media (photos/videos/voice notes), voice and calls separately. Catches partial problems like "only Discord voice" or "WhatsApp media won't load". Detects deliberate blocking (DNS tampering, connection resets) and checks the app's own status page so you know when it's their outage. |
+| **Your country, automatically** | Finds your ISP, its upstream networks and international gateways (in Bangladesh: the IIGs), and in-country servers to check against, and uses your country's terms. |
+| **Monitoring levels** | Minimum · Low · **Balanced ★** · High · Hardcore · Custom, like game graphics settings, with the data use shown for each. Auto-boost checks more often for 15 minutes while something is wrong. |
+| **Networks kept apart** | Home, office and phone hotspot are told apart by ISP + router, each with its own history, normal values and settings. |
+| **History** | Latency bands (SmokePing-style), packet loss, an hour-by-weekday heatmap of when problems happen, and "this week vs last week". |
+| **Speed test** | Several providers and in-country servers, in-country vs international, single vs multi-connection, latency under load (bufferbloat grade and RPM), loss under load and stability. Shows the data it will use before starting; optional monthly limit; skips metered connections. |
+| **Reports** | Printable report for your ISP with uptime, outages, the evening vs daytime comparison and an A–F grade; pick a date range, a daily time window, problems only, privacy mode. Evidence pack (ZIP) with raw data and traceroutes. CSV/Excel export. Add notes to events ("ISP technician came"). |
+| **Alerts** | Windows notifications plus Telegram, Discord, ntfy, email or a webhook, per topic. Alerts during an outage are queued and sent when the internet is back. Quiet hours. Weekly summary. |
+| **Route health** | Continuous per-hop tracking and traceroutes captured at the moment a problem starts. |
+| **Wi-Fi** | Signal, band, channel, roaming and crowded-channel warnings (needs Windows location access, see below). Works on Ethernet too. |
+| **Network watch** *(off by default)* | Lists devices on your network (name, maker, online/offline) and tells you when a new one joins. Turn on per network. |
+| **Router access** *(optional)* | OpenWrt: device names, Wi-Fi clients, per-device traffic, and per-device DNS lookups from the router's log. TP-Link Omada controllers via the official Open API. Everything else works without router access. |
+| **Firewall** | See which apps use the internet and where they connect. With the optional helper: close connections, block or allow apps (for an hour or permanently), get told when a new app goes online, or use strict mode (block everything not on your list). |
+| **For tinkerers** | Prometheus `/metrics`, daily CSV files, dashboard password, update check (notify only). |
 
-* **Problem between this PC and the router**: cable, port, router overload.
-* **Internet outage — ISP connection down**: router fine, nothing beyond. Logged with exact start/end.
-* **Your ISP's network is degraded**: local ISP hops and edges both bad.
-* **International route problem: Singapore**: local internet fine; see **Routes** for the hop where it starts.
-* **DNS problem** / **Websites slow or failing**: pings fine, but name lookups or HTTPS aren't.
+## Why does it ask for Windows location access?
 
-Only the most upstream problem sends a Windows notification (an outage won't also spam every region).
+Windows treats Wi-Fi network names as location data. Without location access Network Warden can't see your Wi-Fi name, signal, band/channel or which access point you're on, so networks get named after the router's hardware ID instead. Everything else works. Network Warden never reads or stores your physical location.
 
-## Evidence for your ISP
+## The firewall helper
 
-**Events & reports → ISP report (7/30 days)** opens a printable page with every outage (start, end,
-duration), daily latency/loss per path and all incidents. Print → Save as PDF and attach it to a
-complaint. **Export CSV** gives raw per-minute data.
+Blocking apps needs administrator rights, but Network Warden itself never runs as administrator. If you turn on the firewall controls, it installs a small helper service once (Windows asks you to approve it):
 
-## Customising (no code needed)
+- It lives in `C:\Program Files\Network Warden` and only accepts requests from your Windows account, through a named pipe.
+- It does a short, fixed list of things (block or allow a program, close a connection, strict mode, remove its rules) and checks every request.
+- It only uses Windows Defender Firewall rules in the "Network Warden" group. Every rule is listed in the app, and actions are logged in `C:\ProgramData\Network Warden\helper.log`.
+- Strict mode undoes itself after 60 seconds unless you confirm the internet still works.
+- **Uninstall helper** on the Firewall page removes the service and every rule it made.
 
-Dashboard → **Settings**: every check on/off, intervals, sensitivity thresholds, notification
-categories, quiet hours, history retention, start with Windows, and the full target list (add,
-remove, rename, switch ping/TCP/DNS/HTTP). Changes apply immediately. The bar at the bottom shows
-how much internet data your settings will use.
+## Privacy
 
-Click **rename** next to the network name in the header to call your networks "Office" and "Home".
+Everything is stored only on your PC (`%LOCALAPPDATA%\NetworkWarden`, or next to the exe in portable mode). To measure your connection, Network Warden talks to public servers (Cloudflare, Google, Team Cymru, RIPEstat, speed test servers and the apps you enable). Each of them sees your public IP address, like any website. The full list is on the **About & privacy** page. The M-Lab speed test is off by default because M-Lab publishes results, including IP addresses, as open data.
 
-Everything is also in `config.json` (plain JSON) if you prefer. If it's ever broken, NetPulse
-renames it and starts with defaults.
+**Portable mode:** put an empty file named `portable.txt` next to `NetworkWarden.exe`, and settings and data are kept in that folder.
 
-## Resource use
+## Building from source
 
-* **Internet data:** about 3 GB/month with the defaults (~1.2 KB/s, roughly an hour of HD video a month).
-  To halve it, set the regions to every 10 s in Settings. Speed tests are extra and only run when
-  you click (or if you enable the schedule).
-* **Disk:** about 2–4 MB per day of per-minute history, kept 30 days by default.
-* **Memory/CPU:** ~25–30 MB RAM, well under 1% CPU.
+Requirements: Go 1.27+, Node.js 22+.
 
-## Files (next to the exe)
-
-```
-NetPulse.exe
-config.json              settings
-data/min-YYYY-MM-DD.csv  per-minute stats for every target (opens in Excel)
-data/events.jsonl        alerts, outages, changes
-data/speedtests.jsonl    speed/bufferbloat results
-data/traces.json         latest traceroutes
-data/baselines.json      learned "normal" latency per network
-data/netpulse.log        errors only
+```powershell
+cd web
+npm ci
+npm run build
+cd ..
+go build -trimpath -ldflags "-H windowsgui -s -w" -o NetworkWarden.exe .
 ```
 
-## Notes and limits
-
-* Some routers deprioritise pings to themselves, so a single ISP router hop can look noisy. NetPulse
-  judges a layer by the majority of its targets for that reason.
-* Per-application bandwidth isn't shown; total adapter throughput is, and the verdict mentions it when your own traffic is likely causing lag.
-* Only one copy runs at a time. Starting it again just opens the dashboard.
-* The dashboard listens only on 127.0.0.1 (not reachable from other devices) and rejects requests from other websites.
-
-## Rebuilding from source
-
-Requires Go 1.27+. In this folder:
-
-```
-go build -trimpath -ldflags "-H windowsgui -s -w" -o NetPulse.exe .
-```
+Tests: `go test ./...` and `npm test` (in `web`). The dashboard is Svelte 5 + TypeScript + uPlot and is embedded in the exe; Node.js is only needed to build it.
 
 ## License
 
-[MIT](LICENSE)
+MIT. See [LICENSE](LICENSE).
