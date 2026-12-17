@@ -845,6 +845,7 @@ func privacyServices() []map[string]string {
 		{"name": "Google, Quad9, OpenDNS…", "why": "DNS and latency checks", "sees": "Your public IP"},
 		{"name": "Discord, WhatsApp, Telegram and other apps you enable", "why": "App checks connect to their servers exactly like the apps do (no login, no data sent)", "sees": "Your public IP"},
 		{"name": "Valve (Steam)", "why": "Daily list of game relay servers", "sees": "Your public IP"},
+		{"name": "Wireshark.org (only with network watch on)", "why": "Monthly download of the public list of device makers (MAC prefixes)", "sees": "Your public IP"},
 		{"name": "GitHub", "why": "Checks once a day whether a newer version exists (can be turned off)", "sees": "Your public IP"},
 		{"name": "M-Lab (only if you allow it)", "why": "Optional speed test; M-Lab publishes the results including your IP address as open data", "sees": "Your public IP — published"},
 		{"name": "Your alert services (only if you set them up)", "why": "Telegram, Discord, ntfy, email or webhook", "sees": "The alert text"},

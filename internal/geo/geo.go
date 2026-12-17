@@ -232,3 +232,11 @@ func Name(asn string) string {
 	defer cancel()
 	return asName(ctx, asn)
 }
+
+// Cached returns a previous Lookup result without any network traffic.
+func Cached(ip net.IP) (ASNInfo, bool) {
+	cache.Lock()
+	defer cache.Unlock()
+	e, ok := cache.m[ip.String()]
+	return e.info, ok
+}

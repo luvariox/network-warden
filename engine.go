@@ -85,6 +85,7 @@ type Engine struct {
 	events  *store.EventLog
 	alerts  *alert.Dispatcher
 	speed   *SpeedManager
+	lan     lanState
 	sem     chan struct{}
 	cancel  context.CancelFunc
 	lastRun map[string]time.Time
@@ -739,6 +740,7 @@ func (e *Engine) housekeeping() {
 		e.every("weekly", cfg.Notify.WeeklySum, time.Hour, 10*time.Minute, e.maybeWeeklySummary)
 		e.every("dailycsv", cfg.DailyCSV, time.Hour, 15*time.Minute, e.maybeDailyCSV)
 		e.lanTick(cfg)
+		e.firewallTick(cfg)
 	}
 }
 

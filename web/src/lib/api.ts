@@ -95,13 +95,14 @@ export interface State {
   version: string; now: number; started: number; paused: boolean; setupDone: boolean; preset: string; diag: Diagnosis; net: NetState; adapter: Adapter
   checks: Checks; groups: GroupView[]; targets: TargetView[]; apps: AppState[] | null; speed: SpeedView; usage: Usage; events: EventT[]; update?: { available: boolean; latest?: string; url?: string }
   memMB: number; dbMB: number; droppedWrites: number; lan?: LanView | null; netPrefs: NetworkPrefs; activeIssues: { key: string; level: string; title: string; since: number; eventId: number }[] | null
-  helper: { installed: boolean; running: boolean; version?: string; error?: string }
+  helper: { installed: boolean; running: boolean; version?: string; error?: string; strict: boolean; pendingRevert?: number }
 }
 export interface Device {
   mac: string; ip: string; name: string; customName?: string; vendor: string; kind: string; firstSeen: number; lastSeen: number; online: boolean; known: boolean
-  ips?: string[]; hostnames?: string[]; rxBytes?: number; txBytes?: number; source?: string; wifi?: boolean; signal?: number
+  ips?: string[]; hostnames?: string[]; rxBytes?: number; txBytes?: number; source?: string; wifi?: boolean; signal?: number; band?: string; randomMac?: boolean
 }
-export interface LanView { enabled: boolean; scanning: boolean; lastScan: number; devices: Device[]; router?: { type: string; ok: boolean; error?: string; model?: string; at?: number }; subnet?: string }
+export interface RouterStatus { type: string; ok: boolean; error?: string; model?: string; at?: number; clients?: number; traffic: boolean; dns: boolean; note?: string }
+export interface LanView { enabled: boolean; scanning: boolean; lastScan: number; devices: Device[] | null; router?: RouterStatus | null; subnet?: string }
 
 export interface Preset { id: string; name: string; description: string; tier: number; recommended?: boolean; mbPerHour: number; targets: number; apps: number }
 export interface Series { id: string; name: string; group: string; points: (number | null)[][]; res: string }

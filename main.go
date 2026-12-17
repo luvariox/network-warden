@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/luvariox/network-warden/internal/helper"
 	"github.com/luvariox/network-warden/internal/store"
 	"github.com/luvariox/network-warden/internal/tray"
 	"github.com/luvariox/network-warden/internal/win"
@@ -42,9 +43,10 @@ func singleInstance() bool {
 func main() {
 	background := flag.Bool("background", false, "start without opening the dashboard")
 	helperMode := flag.String("helper", "", "internal: run the elevated firewall helper (install|uninstall|service)")
+	helperUser := flag.String("user", "", "internal: SID of the user the firewall helper serves")
 	flag.Parse()
 	if *helperMode != "" {
-		os.Exit(runHelper(*helperMode))
+		os.Exit(helper.Main(*helperMode, *helperUser))
 	}
 
 	debug.SetGCPercent(50)
@@ -90,6 +92,7 @@ func main() {
 	importLegacy(st, base, dataDir)
 	eng := NewEngine(cfg, cfgPath, dataDir, st)
 	eng.usage.restore(st.GetMeta("usage"))
+	loadOUI(dataDir)
 
 	ln, err := listen(cfg.DashboardPort, cfg.Dashboard.AllowLAN)
 	if err != nil {

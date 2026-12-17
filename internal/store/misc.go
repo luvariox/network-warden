@@ -104,7 +104,9 @@ func (s *Store) Devices(net string) (map[string]json.RawMessage, error) {
 }
 
 // DeleteDevices forgets every device of a network.
-func (s *Store) DeleteDevices(net string) error { return s.exec(`DELETE FROM devices WHERE net=?`, net) }
+func (s *Store) DeleteDevices(net string) error {
+	return s.exec(`DELETE FROM devices WHERE net=?`, net)
+}
 
 // AddDeviceUsage records traffic counters for a device (bytes in the hour starting t).
 func (s *Store) AddDeviceUsage(net, mac string, t time.Time, rx, tx int64) error {
@@ -216,4 +218,9 @@ func (s *Store) TopDNS(net string, since time.Time, limit int) ([]map[string]any
 		}
 	}
 	return out, rows.Err()
+}
+
+// DeleteDevice forgets one device.
+func (s *Store) DeleteDevice(net, mac string) error {
+	return s.exec(`DELETE FROM devices WHERE net=? AND mac=?`, net, mac)
 }

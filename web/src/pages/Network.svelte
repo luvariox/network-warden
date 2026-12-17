@@ -1,9 +1,10 @@
 <script lang="ts">
   import { live, toasts } from '../lib/state.svelte'
   import { get, post, type NetworkPrefs, type MTRSnap } from '../lib/api'
-  import { ms, pct, mbps, ago, bytes, levelClass } from '../lib/format'
+  import { ms, pct, mbps, levelClass } from '../lib/format'
   import Toggle from '../components/Toggle.svelte'
   import LocationNotice from '../components/LocationNotice.svelte'
+  import Devices from '../components/Devices.svelte'
 
   const s = $derived(live.state!)
   const n = $derived(s.net)
@@ -199,27 +200,11 @@
 {/if}
 
 <div class="card section">
-  <h2>Devices on this network</h2>
   {#if !s.netPrefs.watch}
+    <h2>Devices on this network</h2>
     <p class="muted">Network watch is off for this network. Turn it on above to see which devices are connected and get alerts when new ones join.</p>
-  {:else if !s.lan}
-    <p class="muted">Scanning for devices… the first scan takes about a minute.</p>
   {:else}
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Device</th><th>IP</th><th>Maker</th><th>Seen</th><th class="num">Traffic</th></tr></thead>
-        <tbody>
-          {#each s.lan.devices as d (d.mac)}
-            <tr>
-              <td><span class="dot {d.online ? 'ok' : ''}"></span> {d.customName || d.name || 'Unknown device'} {#if !d.known}<span class="pill warn">new</span>{/if}<br /><small class="muted mono">{d.mac}</small></td>
-              <td class="mono">{d.ip}</td><td>{d.vendor || '–'}</td>
-              <td>{d.online ? 'online' : ago(d.lastSeen, s.now)}</td>
-              <td class="num">{d.rxBytes || d.txBytes ? bytes((d.rxBytes ?? 0) + (d.txBytes ?? 0)) : '–'}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <Devices lan={s.lan} routerOn={s.netPrefs.routerAccess} syslogOn={s.netPrefs.routerAccess && s.netPrefs.router?.syslog} gateway={s.adapter.gateway} />
   {/if}
 </div>
 

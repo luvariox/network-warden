@@ -9,6 +9,7 @@
   import Speed from './pages/Speed.svelte'
   import Reports from './pages/Reports.svelte'
   import Network from './pages/Network.svelte'
+  import Firewall from './pages/Firewall.svelte'
   import Settings from './pages/Settings.svelte'
   import Setup from './pages/Setup.svelte'
   import About from './pages/About.svelte'
@@ -24,6 +25,7 @@
     { path: '/speed', label: 'Speed test', icon: '⚡' },
     { path: '/reports', label: 'Reports', icon: '⎙' },
     { path: '/network', label: 'Network', icon: '⌂' },
+    { path: '/firewall', label: 'Firewall', icon: '⛨' },
     { path: '/settings', label: 'Settings', icon: '⚙' },
     { path: '/about', label: 'About & privacy', icon: 'ⓘ' },
   ]
@@ -109,6 +111,8 @@
         <Reports />
       {:else if router.path === '/network'}
         <Network />
+      {:else if router.path === '/firewall'}
+        <Firewall />
       {:else if router.path === '/settings'}
         <Settings />
       {:else if router.path === '/about'}
