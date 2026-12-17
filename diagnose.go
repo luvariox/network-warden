@@ -166,7 +166,11 @@ func (e *Engine) linkLayerLocked() LayerStatus {
 		return ls
 	}
 	ls.Level = "ok"
-	ls.Summary = fmt.Sprintf("%s %s at %.0f Mbps", a.Kind, a.Name, a.LinkMbps)
+	label := a.Kind
+	if a.Name != "" && !strings.EqualFold(a.Name, a.Kind) {
+		label += " (" + a.Name + ")"
+	}
+	ls.Summary = fmt.Sprintf("%s at %.0f Mbps", label, a.LinkMbps)
 	if a.Kind == "Wi-Fi" && e.wifi.Connected {
 		if e.wifi.SSID != "" {
 			ls.Summary = fmt.Sprintf("Wi-Fi \"%s\"", e.wifi.SSID)

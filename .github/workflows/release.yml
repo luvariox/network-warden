@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build dashboard
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test and build
+        shell: pwsh
+        run: |
+          go vet -unsafeptr=false ./...
+          go test -count=1 ./...
+          go build -trimpath -ldflags "-H windowsgui -s -w" -o NetworkWarden.exe .
+          (Get-FileHash NetworkWarden.exe -Algorithm SHA256).Hash.ToLower() + "  NetworkWarden.exe" | Out-File -Encoding ascii SHA256SUMS.txt
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $pre = if ($tag -match '-') { '--prerelease' } else { '' }
+          gh release create $tag NetworkWarden.exe SHA256SUMS.txt --title "Network Warden $tag" --notes-file docs/release-notes.md $pre

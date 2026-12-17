@@ -113,7 +113,7 @@ func (e *Engine) State(withSpark bool) StateView {
 	v := StateView{
 		Version: appVersion, Now: now.UnixMilli(), Started: e.started.UnixMilli(), Paused: e.paused,
 		SetupDone: e.cfg.SetupDone, Preset: e.cfg.Preset, Diag: e.diag, Net: e.net, Adapter: e.adapter, Checks: e.checks,
-		Speed: speedView, Usage: usage, Mem: ms.Sys >> 20, NetPrefs: e.cfg.netPrefs(e.net.Key),
+		Speed: speedView, Usage: usage, Mem: ms.Sys >> 20, NetPrefs: maskedPrefs(e.cfg.netPrefs(e.net.Key)),
 	}
 	byID := map[string]LayerStatus{}
 	for _, l := range e.diag.Layers {
@@ -168,4 +168,12 @@ func (e *Engine) State(withSpark bool) StateView {
 	v.Lan = e.lanView()
 	v.Helper = helperStatus()
 	return v
+}
+
+// maskedPrefs hides the stored router password from the dashboard.
+func maskedPrefs(p NetworkPrefs) NetworkPrefs {
+	if p.Router.Password != "" {
+		p.Router.Password = secretMask
+	}
+	return p
 }

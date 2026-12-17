@@ -37,7 +37,8 @@ func appCatalogue() []App {
 			{ID: "discord-voice", Name: "Voice & video servers (UDP)", Kind: "discord-voice", Critical: true, SlowMs: 200},
 		}},
 		{ID: "whatsapp", Name: "WhatsApp", Category: "chat", Tier: 1, Checks: []probe.AppCheck{
-			tls("wa-chat", "Messages (chat server)", "g.whatsapp.net", 443, true),
+			// WhatsApp chat uses the Noise protocol, not TLS: a plain connect test is the honest check.
+			tcp("wa-chat", "Messages (chat server)", "g.whatsapp.net", 443, true),
 			tcp("wa-chat-5222", "Messages (port 5222)", "g.whatsapp.net", 5222, false),
 			https("wa-media", "Photos, videos & voice notes", "https://mmg.whatsapp.net/", true),
 			https("wa-web", "WhatsApp Web", "https://web.whatsapp.com/", false),

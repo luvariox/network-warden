@@ -72,7 +72,15 @@ func main() {
 			log.Printf("autostart: %v", err)
 		}
 	}
-	win.SetAutostart("NetPulse", false, "") // remove the v1 entry if present
+	if migrated && win.AutostartEnabled("NetPulse") {
+		// Network Warden replaces NetPulse: move its "start with Windows" entry over.
+		win.SetAutostart("NetPulse", false, "")
+		if !cfg.StartWithWindows {
+			cfg.StartWithWindows = true
+			saveConfig(cfgPath, cfg)
+			win.SetAutostart("NetworkWarden", true, "--background")
+		}
+	}
 
 	st, err := store.Open(dataDir)
 	if err != nil {
@@ -85,7 +93,20 @@ func main() {
 
 	ln, err := listen(cfg.DashboardPort, cfg.Dashboard.AllowLAN)
 	if err != nil {
-		win.MessageBox("Network Warden", fmt.Sprintf("Port %d is already in use, so the dashboard can't start.\nChange \"dashboardPort\" in %s and restart.\n\nMonitoring and the tray icon still run.", cfg.DashboardPort, cfgPath))
+		// Port taken (often by the old NetPulse): quietly use the next free one and remember it.
+		for p := cfg.DashboardPort + 1; p < cfg.DashboardPort+40 && err != nil; p++ {
+			if ln, err = listen(p, cfg.Dashboard.AllowLAN); err == nil {
+				log.Printf("port %d busy, dashboard moved to %d", cfg.DashboardPort, p)
+				c := eng.Config()
+				c.DashboardPort = p
+				eng.ApplyConfig(c, true)
+				cfg.DashboardPort = p
+				url = fmt.Sprintf("http://127.0.0.1:%d/", p)
+			}
+		}
+	}
+	if err != nil {
+		win.MessageBox("Network Warden", "The dashboard couldn't start because no local port was free.\nMonitoring and the tray icon still run.")
 	} else {
 		srv := &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second}
 		go srv.Serve(ln)
