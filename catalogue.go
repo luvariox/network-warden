@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // The built-in catalogue of things to measure. Each target has a tier: presets
 // enable every target up to their tier (Minimum = 1 … Hardcore = 4). Country-
@@ -79,14 +82,12 @@ func catalogue() ([]Group, []Target) {
 	add(3, "id-aws", "AWS Jakarta (ap-southeast-3)", "sea", "tcp", "dynamodb.ap-southeast-3.amazonaws.com", 443)
 	add(4, "th-aws", "AWS Bangkok (ap-southeast-7)", "sea", "tcp", "dynamodb.ap-southeast-7.amazonaws.com", 443)
 	v(2, "jp-vultr", "Tokyo", "asia", "hnd-jp")
-	v(3, "jp-osaka", "Osaka", "asia", "itm-jp")
 	v(3, "kr-vultr", "Seoul", "asia", "sel-kor")
 	add(3, "hk-aws", "AWS Hong Kong (ap-east-1)", "asia", "tcp", "dynamodb.ap-east-1.amazonaws.com", 443)
 	add(4, "tw-aws", "AWS Taipei (ap-east-2)", "asia", "tcp", "dynamodb.ap-east-2.amazonaws.com", 443)
 	v(2, "au-syd", "Sydney", "oceania", "syd-au")
 	v(4, "au-mel", "Melbourne", "oceania", "mel-au")
 	add(2, "me-aws", "AWS UAE (me-central-1)", "me", "tcp", "dynamodb.me-central-1.amazonaws.com", 443)
-	add(3, "me-bah", "AWS Bahrain (me-south-1)", "me", "tcp", "dynamodb.me-south-1.amazonaws.com", 443)
 	v(3, "il-tlv", "Tel Aviv", "me", "tlv-il")
 	v(3, "za-jnb", "Johannesburg", "me", "jnb-za")
 	add(4, "za-aws", "AWS Cape Town (af-south-1)", "me", "tcp", "dynamodb.af-south-1.amazonaws.com", 443)
@@ -114,17 +115,17 @@ func catalogue() ([]Group, []Target) {
 	v(3, "br-sao", "São Paulo", "latam", "sao-br")
 	v(4, "mx-mex", "Mexico City", "latam", "mex-mx")
 	v(4, "cl-scl", "Santiago", "latam", "scl-cl")
-	// Cloud regions
-	do := func(tier int, code, name string) {
-		add(tier, "do-"+code, "DigitalOcean "+name, "cloud", "tcp", "speedtest-"+code+".digitalocean.com", 443)
+	// Cloud regions (DigitalOcean's storage endpoints; its speedtest-* names were retired)
+	do := func(tier int, id, region, name string) {
+		add(tier, "do-"+id, "DigitalOcean "+name, "cloud", "tcp", region+".digitaloceanspaces.com", 443)
 	}
-	do(3, "sgp1", "Singapore")
-	do(3, "blr1", "Bangalore")
-	do(4, "fra1", "Frankfurt")
-	do(4, "lon1", "London")
-	do(4, "nyc1", "New York")
-	do(4, "sfo2", "San Francisco")
-	do(4, "syd1", "Sydney")
+	do(3, "sgp1", "sgp1", "Singapore")
+	do(3, "blr1", "blr1", "Bangalore")
+	do(4, "fra1", "fra1", "Frankfurt")
+	do(4, "lon1", "lon1", "London")
+	do(4, "nyc1", "nyc3", "New York")
+	do(4, "sfo2", "sfo3", "San Francisco")
+	do(4, "syd1", "syd1", "Sydney")
 	aws := func(tier int, region, name string) {
 		add(tier, "aws-"+region, "AWS "+name+" ("+region+")", "cloud", "tcp", "dynamodb."+region+".amazonaws.com", 443)
 	}
@@ -346,4 +347,39 @@ func EstimateMBPerHour(c *Config, autoTargets map[string]int) float64 {
 	}
 	bytes += 4 * 8000 * 60 / 5 // public IP, captive portal, IPv6 and other small checks
 	return bytes / 1e6
+}
+
+// retiredHosts lists built-in servers whose owners removed them, by id and the
+// address older versions copied into settings. On load, an unedited copy gets
+// the current catalogue entry, or is dropped if the server is gone for good.
+var retiredHosts = map[string]string{
+	"jp-osaka": "itm-jp-ping.vultr.com",             // Vultr no longer has this name
+	"me-bah":   "dynamodb.me-south-1.amazonaws.com", // unreachable from everywhere (checked with Globalping)
+	"do-sgp1":  "speedtest-sgp1.digitalocean.com",
+	"do-blr1":  "speedtest-blr1.digitalocean.com",
+	"do-fra1":  "speedtest-fra1.digitalocean.com",
+	"do-lon1":  "speedtest-lon1.digitalocean.com",
+	"do-nyc1":  "speedtest-nyc1.digitalocean.com",
+	"do-sfo2":  "speedtest-sfo2.digitalocean.com",
+	"do-syd1":  "speedtest-syd1.digitalocean.com",
+}
+
+// repairRetired updates or removes unedited copies of retired built-in servers.
+func repairRetired(c *Config, current []Target) {
+	cur := map[string]Target{}
+	for _, t := range current {
+		cur[t.ID] = t
+	}
+	out := c.Targets[:0]
+	for _, t := range c.Targets {
+		if old, ok := retiredHosts[t.ID]; ok && strings.EqualFold(t.Host, old) {
+			nt, still := cur[t.ID]
+			if !still {
+				continue // gone for good
+			}
+			t.Host, t.Method, t.Port, t.Name = nt.Host, nt.Method, nt.Port, nt.Name
+		}
+		out = append(out, t)
+	}
+	c.Targets = out
 }

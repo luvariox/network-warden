@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/luvariox/network-warden/internal/alert"
+	"github.com/luvariox/network-warden/internal/geo"
 	"github.com/luvariox/network-warden/internal/probe"
+	"github.com/luvariox/network-warden/internal/speed"
 	"github.com/luvariox/network-warden/internal/store"
 )
 
@@ -120,6 +122,16 @@ func TestStatusFor(t *testing.T) {
 	}
 	if s := StatusFor(Stats{N: 60, Lost: 4, Loss: 6.7, Avg: 20}, 20, "icmp", th); s != "bad" {
 		t.Fatal(s)
+	}
+	// slow checks: one miss out of 3 is "degraded", two misses are "bad"
+	if s := StatusFor(Stats{N: 3, Lost: 1, Loss: 33.3, Avg: 100}, 130, "http", th); s != "warn" {
+		t.Fatal("single miss on a slow check:", s)
+	}
+	if s := StatusFor(Stats{N: 3, Lost: 2, Loss: 66.7, Avg: 100}, 130, "http", th); s != "bad" {
+		t.Fatal("two misses:", s)
+	}
+	if s := StatusFor(Stats{N: 60, Lost: 1, Loss: 1.7, Avg: 20}, 20, "icmp", th); s != "warn" {
+		t.Fatal("one miss in 60 with loss over the warn line:", s)
 	}
 	if s := StatusFor(Stats{N: 60, Avg: 60}, 20, "icmp", th); s != "warn" { // 60 > 20*1.5+20
 		t.Fatal(s)
@@ -539,5 +551,176 @@ func TestOneCopyPerDataFolder(t *testing.T) {
 	}
 	if claimMutex(name) {
 		t.Fatal("second copy of the same folder was allowed")
+	}
+}
+
+func TestRetiredServersAreRepaired(t *testing.T) {
+	c := defaultConfig()
+	c.Targets = []Target{
+		{ID: "do-sgp1", Name: "DigitalOcean Singapore", Group: "cloud", Method: "tcp", Host: "speedtest-sgp1.digitalocean.com", Port: 443, Enabled: true},
+		{ID: "jp-osaka", Name: "Osaka (Vultr)", Group: "asia", Method: "icmp", Host: "itm-jp-ping.vultr.com", Enabled: true},
+		{ID: "do-fra1", Name: "My edited one", Group: "cloud", Method: "tcp", Host: "my.server.example", Port: 443, Enabled: true},
+	}
+	mergeCatalogue(c)
+	byID := map[string]Target{}
+	for _, tg := range c.Targets {
+		byID[tg.ID] = tg
+	}
+	if h := byID["do-sgp1"].Host; h != "sgp1.digitaloceanspaces.com" || !byID["do-sgp1"].Enabled {
+		t.Fatal("not updated:", h)
+	}
+	if _, ok := byID["jp-osaka"]; ok {
+		t.Fatal("removed server kept")
+	}
+	if byID["do-fra1"].Host != "my.server.example" {
+		t.Fatal("user's edited server was overwritten")
+	}
+	_, cat := catalogue()
+	for _, tg := range cat {
+		if old, ok := retiredHosts[tg.ID]; ok && strings.EqualFold(old, tg.Host) {
+			t.Fatal("catalogue still uses a retired address:", tg.ID)
+		}
+	}
+}
+
+func TestSpeedRoutes(t *testing.T) {
+	list := []speed.Server{{Name: "My ISP", Host: "a", Domestic: true}, {Name: "Other ISP", Host: "b", Domestic: true}, {Name: "Unknown", Host: "c", Domestic: true}}
+	asn := map[string]geo.ASNInfo{"a": {ASN: "100"}, "b": {ASN: "200", Name: "OTHER-AS - Other Net Ltd, BD"}}
+	lookup := func(h string) geo.ASNInfo { return asn[h] }
+	classifyRoutes(list, "100", lookup)
+	if list[0].Route != "isp" || list[1].Route != "exchange" || list[2].Route != "" {
+		t.Fatalf("%+v", list)
+	}
+	if !strings.Contains(list[1].Note, "Other Net") {
+		t.Error(list[1].Note)
+	}
+	if n := cacheNote("a", "100", lookup); !strings.Contains(n, "inside your ISP") {
+		t.Error(n)
+	}
+	if n := cacheNote("b", "100", lookup); !strings.Contains(n, "no cache inside your ISP") {
+		t.Error(n)
+	}
+	// a full test runs each route once; standard prefers the ISP's own server
+	o := speed.Options{Mode: speed.Full, Domestic: list, International: []speed.Server{{Name: "SG", Provider: "ookla"}}, Cache: &speed.GoogleCache}
+	routes := map[string]int{}
+	for _, ph := range o.Plan() {
+		if ph.Direction == "down" && ph.Route != "" {
+			routes[ph.Route]++
+		}
+	}
+	for _, r := range speed.Routes {
+		if routes[r] != 1 {
+			t.Errorf("route %s planned %d times", r, routes[r])
+		}
+	}
+	o.Mode = speed.Standard
+	var dom []string
+	for _, ph := range o.Plan() {
+		if ph.Domestic {
+			dom = append(dom, ph.Server)
+		}
+	}
+	if len(dom) != 1 || dom[0] != "My ISP" {
+		t.Error("standard test domestic:", dom)
+	}
+}
+
+func TestPlanVsReality(t *testing.T) {
+	// nothing entered: measured values only, no pass/fail, no complaint
+	pc := buildPlanCheck(ISPPlan{}, planMeasure{tests: 3, down: 60, up: 55, lowest: 40, uptime: 99.9})
+	if pc.Known || pc.Message != "" {
+		t.Fatal("blank plan should judge nothing")
+	}
+	for _, r := range pc.Rows {
+		if r.Verdict != "" {
+			t.Errorf("%s judged without a promise: %s", r.What, r.Verdict)
+		}
+	}
+	// the user's kind of plan: 80 Mbps, 1:8 sharing, public IPv4 promised but behind CGNAT
+	p := ISPPlan{ISP: "ExampleNet", Name: "Gold", CustomerID: "C-123", DownMbps: 80, Contention: 8, UptimePct: 99.5, IPv4: "public", IPv6: "static"}
+	m := planMeasure{tests: 4, down: 50, up: 70, lowest: 8, belowFloor: 1, uptime: 99.1, ipv4Shared: "yes", ipv6Changes: 2,
+		routes: map[string][]float64{"isp": {75}, "intl": {30}}, routeNote: map[string]string{"isp": "hosted by your ISP"}, restLat: 20, eveningLat: 45}
+	pc = buildPlanCheck(p, m)
+	got := map[string]string{}
+	for _, r := range pc.Rows {
+		got[r.What] = r.Verdict
+	}
+	want := map[string]string{"Download speed (median)": "short", "Guaranteed minimum (1:8 sharing)": "fail", "Uptime": "short",
+		"Public IPv4 address": "short", "IPv6 prefix": "short", "Inside your ISP": "", "International": ""}
+	for k, v := range want {
+		if gv, ok := got[k]; !ok || gv != v {
+			t.Errorf("%s: got %q (present %v) want %q", k, gv, ok, v)
+		}
+	}
+	for _, s := range []string{"customer ID C-123", "Gold", "promised 80 Mbps, measured 50 Mbps", "Evenings", "4 speed tests"} {
+		if !strings.Contains(pc.Message+pc.Subject, s) {
+			t.Errorf("complaint lacks %q:\n%s", s, pc.Message)
+		}
+	}
+	if compareSpeed(80, 70, 10) != "met" || compareSpeed(80, 9, 10) != "fail" || compareSpeed(0, 50, 0) != "" {
+		t.Error("compareSpeed")
+	}
+	// old single "plan speed" setting moves into the plan
+	c := defaultConfig()
+	c.Networks["k"] = NetworkPrefs{Kind: "home", SpeedPlan: 100}
+	if err := c.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Networks["k"]; n.Plan.DownMbps != 100 || n.SpeedPlan != 0 {
+		t.Fatalf("not migrated: %+v", n)
+	}
+}
+
+func TestReportPlanAndIPv6Privacy(t *testing.T) {
+	e := newTestEngine(t)
+	c := e.Config()
+	c.Networks["AS64500/aa"] = NetworkPrefs{Kind: "home", Plan: ISPPlan{DownMbps: 80, Contention: 8, CustomerID: "C-999", IPv6: "static"}}
+	if err := e.ApplyConfig(c, false); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.net.Key = "AS64500/aa"
+	e.adapter.IPv6Global = []string{"2001:db8:aaaa:1::5", "2001:db8:aaaa:1:abcd::9"}
+	e.mu.Unlock()
+	e.trackIPv6Prefix()
+	e.mu.Lock()
+	e.adapter.IPv6Global = []string{"2001:db8::7"}
+	e.mu.Unlock()
+	e.trackIPv6Prefix()
+	render := func(privacy bool) string {
+		var buf bytes.Buffer
+		o := ReportOptions{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Minute), Privacy: privacy, Network: "AS64500/aa"}
+		if err := e.WriteReport(&buf, o); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	out := render(false)
+	for _, s := range []string{"Your plan vs reality", "80 Mbps", "10 Mbps", "IPv6 prefix changed", "changed 1 time(s)", "C-999"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("report lacks %q", s)
+		}
+	}
+	out = render(true)
+	for _, leak := range []string{"C-999", "2001:db8"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("privacy report shows %q", leak)
+		}
+	}
+	if ipv6Prefix([]string{"fe80::1", "2001:db8:1:2:3:4:5:6"}) != "2001:db8:1:2::/64" {
+		t.Error(ipv6Prefix([]string{"2001:db8:1:2:3:4:5:6"}))
+	}
+}
+
+func TestRedactIPv6Forms(t *testing.T) {
+	in := "At 12:30:45 the address 2001:db8::7 (prefix 2001:db8:aaaa:1::/64, full 2001:0db8:0000:0000:0000:0000:0000:0001, link fe80::1) and 203.0.113.9 via 2606:4700:4700::1111"
+	out := redact(in, true)
+	for _, leak := range []string{"2001:db8", "2001:0db8", "fe80::1", "203.0.113.9"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("leaked %q: %s", leak, out)
+		}
+	}
+	if !strings.Contains(out, "12:30:45") || !strings.Contains(out, "2606:4700:4700::1111") {
+		t.Error("over-redacted:", out)
 	}
 }

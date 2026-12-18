@@ -348,6 +348,7 @@
     <h2>Privacy</h2>
     <Toggle bind:checked={c.privacy.hideIps} label="Hide IP addresses on the dashboard" hint="Handy for screenshots and screen sharing" />
     <Toggle bind:checked={c.privacy.hideNetworkNames} label="Hide network names in reports by default" />
+    <Toggle bind:checked={c.outsideChecks} label="Check failing servers from outside" hint="When a server has failed for 15 minutes, ask Globalping's public test points (in your country and abroad) whether they can reach it, so you know if it's your network or the server. A few times a day at most. Only the server's name is sent." />
     <Toggle bind:checked={c.updateCheck} label="Check for new versions once a day" hint="Asks GitHub whether a newer version exists. Nothing about you or your network is sent." />
     <Toggle bind:checked={c.metrics} label="Prometheus /metrics endpoint" hint="For Grafana users. Off unless you need it." />
     <p class="muted" style="margin-top:8px">See <a href="/about" onclick={(e) => { e.preventDefault(); router.go('/about') }}>About & privacy</a> for every service Network Warden contacts.</p>

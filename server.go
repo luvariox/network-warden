@@ -779,6 +779,7 @@ func (e *Engine) Handler(port int) http.Handler {
 	e.registerFirewallRoutes(api, post)
 	e.registerFeedbackRoutes(api)
 	e.registerChangelogRoutes(api, post)
+	e.registerOutsideRoutes(post)
 	return mux
 }
 
@@ -977,6 +978,7 @@ func privacyServices() []map[string]string {
 		{"name": "Discord, WhatsApp, Telegram and other apps you enable", "why": "App checks connect to their servers exactly like the apps do (no login, no data sent)", "sees": "Your public IP"},
 		{"name": "Valve (Steam)", "why": "Daily list of game relay servers", "sees": "Your public IP"},
 		{"name": "Wireshark.org (only with network watch on)", "why": "Monthly download of the public list of device makers (MAC prefixes)", "sees": "Your public IP"},
+		{"name": "Globalping (can be turned off)", "why": "When a server keeps failing, asks test points in your country and abroad to try it too, to tell whether it's your network or the server. A few times a day at most, or when you press Check from outside", "sees": "Only that server's name or address, and your public IP"},
 		{"name": "GitHub", "why": "Checks once a day whether a newer version exists (can be turned off)", "sees": "Your public IP"},
 		{"name": "M-Lab (only if you allow it)", "why": "Optional speed test; M-Lab publishes the results including your IP address as open data", "sees": "Your public IP — published"},
 		{"name": "Your alert services (only if you set them up)", "why": "Telegram, Discord, ntfy, email or webhook", "sees": "The alert text"},

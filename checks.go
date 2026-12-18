@@ -214,6 +214,42 @@ func (e *Engine) checkIPv6() {
 		}
 		e.addEvent(store.Event{Level: lvl, Kind: "change", Layer: "isp", Title: "IPv6 is now " + status, Detail: note})
 	}
+	e.trackIPv6Prefix()
+}
+
+// ipv6Prefix returns the /64 network shared by this PC's global IPv6 addresses.
+// Windows makes new "temporary" addresses every day for privacy, but they all
+// sit in the /64 the ISP delegated to the router; only that prefix is tracked.
+func ipv6Prefix(addrs []string) string {
+	for _, a := range addrs {
+		ip := net.ParseIP(strings.SplitN(a, "/", 2)[0])
+		if ip == nil || ip.To4() != nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+			continue
+		}
+		return (&net.IPNet{IP: ip.Mask(net.CIDRMask(64, 128)), Mask: net.CIDRMask(64, 128)}).String()
+	}
+	return ""
+}
+
+// trackIPv6Prefix notes when the ISP hands out a new IPv6 prefix (a "dynamic"
+// IPv6 plan). Remembered per network across restarts.
+func (e *Engine) trackIPv6Prefix() {
+	e.mu.RLock()
+	key, p := e.net.Key, ipv6Prefix(e.adapter.IPv6Global)
+	e.mu.RUnlock()
+	if key == "" || p == "" {
+		return
+	}
+	mk := "ipv6_prefix:" + key
+	prev := e.store.GetMeta(mk)
+	if prev == p {
+		return
+	}
+	e.store.SetMeta(mk, p)
+	if prev != "" {
+		e.addEvent(store.Event{Level: "info", Kind: "change", Layer: "isp", Title: "IPv6 prefix changed",
+			Detail: prev + " → " + p + " (your ISP gave your router a new IPv6 range, so your IPv6 addresses changed)"})
+	}
 }
 
 // checkCaptive detects hotel/café login pages that intercept traffic.

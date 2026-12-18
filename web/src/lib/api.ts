@@ -49,13 +49,16 @@ export function qs(params?: Record<string, any>): string {
 
 // ---------- types (mirror the Go structs) ----------
 
-export type Level = 'ok' | 'warn' | 'bad' | 'down' | 'unknown' | 'off'
+export type Level = 'ok' | 'warn' | 'bad' | 'down' | 'gone' | 'unknown' | 'off'
 
 export interface Stats { n: number; lost: number; loss: number; avg: number; min: number; max: number; p95: number; jitter: number; last: number }
 export interface TargetView {
   id: string; name: string; group: string; method: string; host: string; port?: number; enabled: boolean; auto: boolean; tier: number
   note?: string; status: Level; detail: string; stats: Stats; baseline: number; spark: [number, number][] | null; ip?: string
+  failingSince?: number; outside?: OutsideView
 }
+export interface OutsideProbe { country: string; city?: string; network?: string; asn?: number; ok: boolean; detail?: string }
+export interface OutsideView { verdict: 'down' | 'gone' | 'country' | 'elsewhere' | 'unknown'; at: number; explain: string; probes: OutsideProbe[] }
 export interface LayerStatus { id: string; name: string; role: string; level: Level; summary: string; avg: number; loss: number; jitter: number; count: number; bad: number }
 export interface Group { id: string; name: string; role: string; enabled: boolean; intervalSec: number }
 export interface GroupView extends Group { layer: LayerStatus }
@@ -79,17 +82,23 @@ export interface AppState { id: string; name: string; category: string; status: 
 export interface EventT { id: number; t: number; level: string; kind: string; key?: string; layer?: string; title: string; detail?: string; durMs?: number; network?: string; data?: any; notes?: Note[] }
 export interface Note { id: number; t: number; eventId?: number; network?: string; text: string }
 export interface SpeedProgress { phase: string; fraction: number; liveMbps: number; liveMs: number; dataMB: number }
-export interface SpeedPhase { server: string; provider: string; domestic: boolean; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; limited?: boolean; error?: string }
+export interface RouteSpeed { route: 'isp' | 'exchange' | 'cache' | 'intl'; server: string; note?: string; mbps: number }
+export interface SpeedPhase { server: string; provider: string; domestic: boolean; route?: string; note?: string; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; limited?: boolean; error?: string }
 export interface SpeedResult {
   at: number; network: string; mode: string; trigger: string; downMbps: number; upMbps: number; singleMbps?: number; domesticDownMbps?: number; intlDownMbps?: number
   idleMs: number; idleJitterMs: number; downLoadedMs: number; upLoadedMs: number; bloatMs: number; grade: string; rpm: number; rpmLabel: string; lossUnderLoadPct: number
-  stability: number; planPct?: number; dataMB: number; phases: SpeedPhase[]; stopped?: boolean; error?: string; legacy?: boolean
+  stability: number; planPct?: number; dataMB: number; phases: SpeedPhase[]; routes?: RouteSpeed[]; stopped?: boolean; error?: string; legacy?: boolean
 }
 export interface SpeedView { running: boolean; progress: SpeedProgress; last?: SpeedResult; monthMB: number; capMB: number; estimateMB: Record<string, number>; metered: string }
 export interface Usage { thisHourMB: number; lastHourMB: number; todayMB: number; monthMB: number; byCategoryTodayMB: Record<string, number>; estimateMBPerHour: number }
 export interface PCFinding { id: string; level: string; title: string; detail: string }
 export interface Checks { wifi: WiFi; location: { global: string; desktopApps: string }; wifiCrowding?: string; thisPc: PCFinding[] | null; ipv6Parity?: string }
-export interface NetworkPrefs { name?: string; kind: string; watch: boolean; routerAccess: boolean; router: RouterPref; speedPlanMbps?: number }
+export interface NetworkPrefs { name?: string; kind: string; watch: boolean; routerAccess: boolean; router: RouterPref; plan: ISPPlan }
+export interface ISPPlan {
+  isp?: string; name?: string; customerId?: string; downMbps?: number; upMbps?: number; contention?: number
+  localMbps?: number; cacheMbps?: number; uptimePct?: number; price?: number; currency?: string
+  ipv4?: '' | 'public' | 'shared'; ipv6?: '' | 'static' | 'dynamic' | 'none'; support?: string
+}
 export interface RouterPref { type: string; address: string; username: string; password?: string; insecureTLS: boolean; siteId?: string; clientId?: string; syslog: boolean }
 export interface State {
   version: string; now: number; started: number; paused: boolean; setupDone: boolean; preset: string; diag: Diagnosis; net: NetState; adapter: Adapter

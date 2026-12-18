@@ -94,6 +94,7 @@ export const staticEntries: SearchEntry[] = [
   e(data, 'Hide IP addresses on the dashboard', 'Hide IP addresses', 'screenshot streaming privacy'),
   e(data, 'Hide network names in reports', 'Hide network names', 'privacy'),
   e(data, 'Check for new versions', 'Check for new versions', 'update github'),
+  e(data, 'Check failing servers from outside', 'Check failing servers from outside', 'globalping is it me down for everyone outside'),
   e(data, 'Prometheus /metrics endpoint', 'Prometheus', 'grafana metrics'),
   // general
   e(gen, 'Start with Windows', 'Start with Windows', 'autostart boot login startup'),
@@ -104,6 +105,7 @@ export const staticEntries: SearchEntry[] = [
   e(gen, 'Run setup again', 'Setup', 'wizard reset'),
 
   // other pages
+  { kind: 'setting', title: 'Your internet plan (speed, sharing ratio, price)', where: 'Network', path: '/network', find: 'Your internet plan', keywords: 'isp plan package mbps contention 1:8 bdix cache uptime customer id complaint' },
   { kind: 'setting', title: 'Router access', where: 'Network', path: '/network', find: 'Router access', keywords: 'openwrt omada tp-link admin login password' },
   { kind: 'setting', title: 'Network watch (devices on this network)', where: 'Network', path: '/network', find: 'Network watch', keywords: 'lan scan devices who is connected' },
   { kind: 'setting', title: 'Settings for this network', where: 'Network', path: '/network', find: 'Settings for this network', keywords: 'rename network plan' },

@@ -26,6 +26,9 @@ type targetView struct {
 	Baseline float64  `json:"baseline"`
 	Spark    [][2]any `json:"spark"`
 	IP       string   `json:"ip,omitempty"`
+	// failing since (unix ms) and what an outside check found
+	FailingSince int64        `json:"failingSince,omitempty"`
+	Outside      *outsideView `json:"outside,omitempty"`
 }
 
 type groupView struct {
@@ -134,6 +137,10 @@ func (e *Engine) State(withSpark bool) StateView {
 		if ts.ip != nil {
 			tv.IP = ts.ip.String()
 		}
+		if !ts.out.failingSince.IsZero() {
+			tv.FailingSince = ts.out.failingSince.UnixMilli()
+		}
+		tv.Outside = ts.outsideViewLocked()
 		if withSpark {
 			tv.Spark = sparkOf(ts.raw, now)
 		}

@@ -35,7 +35,7 @@ func OoklaServers(search string, limit int, domestic bool) ([]Server, error) {
 			continue
 		}
 		base := "https://" + s.Host
-		out = append(out, Server{Provider: "ookla", Name: s.Sponsor, Location: s.Name, Domestic: domestic,
+		out = append(out, Server{Provider: "ookla", Name: s.Sponsor, Location: s.Name, Domestic: domestic, Host: hostOnly(s.Host),
 			DownURL: base + "/download?size=25000000", UpURL: base + "/upload"})
 	}
 	return out, nil
@@ -68,6 +68,20 @@ func LibreSpeedServers() ([]Server, error) {
 	}
 	return out, nil
 }
+
+// hostOnly strips the port from "host:8080".
+func hostOnly(h string) string {
+	if i := strings.LastIndex(h, ":"); i > 0 && !strings.Contains(h[i:], "]") {
+		return h[:i]
+	}
+	return h
+}
+
+// GoogleCache downloads a large public file from Google's download network.
+// Many ISPs host Google caches (GGC) inside their network, so this usually
+// measures the ISP's cache; the route note says who actually served it.
+var GoogleCache = Server{Provider: "google", Name: "Google downloads", Route: "cache",
+	Host: "dl.google.com", DownURL: "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"}
 
 func getJSON(u string, v any) error {
 	c := &http.Client{Timeout: 15 * time.Second}

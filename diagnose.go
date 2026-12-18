@@ -68,6 +68,9 @@ func (e *Engine) layerLocked(g Group) LayerStatus {
 		if ts == nil || ts.T.Group != g.ID || !ts.T.Enabled || ts.status == "" || ts.status == "unknown" {
 			continue
 		}
+		if notOurFaultLocked(ts) { // down for everyone or removed: not your network
+			continue
+		}
 		n++
 		switch ts.status {
 		case "down":

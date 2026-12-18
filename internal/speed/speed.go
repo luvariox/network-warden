@@ -38,11 +38,12 @@ type Options struct {
 	PlanUpMbps    float64
 	KnownDownMbps float64 // last measured on this network: makes the estimate realistic
 	KnownUpMbps   float64
-	MaxMB         float64 // hard data limit for the whole test (0 = none)
-	AllowMLab     bool    // M-Lab publishes the IP address of every test; opt-in only
-	Domestic      []Server
+	MaxMB         float64  // hard data limit for the whole test (0 = none)
+	AllowMLab     bool     // M-Lab publishes the IP address of every test; opt-in only
+	Domestic      []Server // in-country servers, each with Route "isp" or "exchange" when known
 	International []Server
-	PingIP        net.IP // pinged during the test (default 1.1.1.1)
+	Cache         *Server // a big CDN file (often served from a cache inside the ISP)
+	PingIP        net.IP  // pinged during the test (default 1.1.1.1)
 }
 
 // Server is a test endpoint.
@@ -51,8 +52,23 @@ type Server struct {
 	Name     string `json:"name"`
 	Location string `json:"location,omitempty"`
 	Domestic bool   `json:"domestic"`
+	Route    string `json:"route,omitempty"` // isp | exchange | cache | intl
+	Note     string `json:"note,omitempty"`  // e.g. who hosts it
+	Host     string `json:"-"`
 	DownURL  string `json:"-"`
 	UpURL    string `json:"-"`
+}
+
+// Routes in the order they're shown: inside your ISP, your country's internet
+// exchange (BDIX in Bangladesh), content caches, abroad.
+var Routes = []string{"isp", "exchange", "cache", "intl"}
+
+// RouteSpeed is the download speed over one route.
+type RouteSpeed struct {
+	Route  string  `json:"route"`
+	Server string  `json:"server"`
+	Note   string  `json:"note,omitempty"`
+	Mbps   float64 `json:"mbps"`
 }
 
 // Phase is one measured transfer.
@@ -60,6 +76,8 @@ type Phase struct {
 	Server      string  `json:"server"`
 	Provider    string  `json:"provider"`
 	Domestic    bool    `json:"domestic"`
+	Route       string  `json:"route,omitempty"`
+	Note        string  `json:"note,omitempty"`
 	Direction   string  `json:"direction"` // down | up
 	Streams     int     `json:"streams"`
 	Mbps        float64 `json:"mbps"`
@@ -74,31 +92,32 @@ type Phase struct {
 
 // Result is a finished test.
 type Result struct {
-	At         int64   `json:"at"`
-	Network    string  `json:"network"`
-	Mode       Mode    `json:"mode"`
-	Trigger    string  `json:"trigger"`
-	DownMbps   float64 `json:"downMbps"` // best multi-connection download
-	UpMbps     float64 `json:"upMbps"`
-	SingleMbps float64 `json:"singleMbps,omitempty"` // one connection (what a single download gets)
-	DomDown    float64 `json:"domesticDownMbps,omitempty"`
-	IntlDown   float64 `json:"intlDownMbps,omitempty"`
-	IdleMs     float64 `json:"idleMs"`
-	IdleJitter float64 `json:"idleJitterMs"`
-	DownLoaded float64 `json:"downLoadedMs"`
-	UpLoaded   float64 `json:"upLoadedMs"`
-	BloatMs    float64 `json:"bloatMs"`
-	Grade      string  `json:"grade"`
-	RPM        int     `json:"rpm"` // round trips per minute under load (higher = more responsive)
-	RPMLabel   string  `json:"rpmLabel"`
-	LossPct    float64 `json:"lossUnderLoadPct"`
-	Stability  float64 `json:"stability"`
-	PlanPct    float64 `json:"planPct,omitempty"` // download as % of plan speed
-	DataMB     float64 `json:"dataMB"`
-	Phases     []Phase `json:"phases"`
-	Stopped    bool    `json:"stopped,omitempty"`
-	Error      string  `json:"error,omitempty"`
-	Legacy     bool    `json:"legacy,omitempty"`
+	At         int64        `json:"at"`
+	Network    string       `json:"network"`
+	Mode       Mode         `json:"mode"`
+	Trigger    string       `json:"trigger"`
+	DownMbps   float64      `json:"downMbps"` // best multi-connection download
+	UpMbps     float64      `json:"upMbps"`
+	SingleMbps float64      `json:"singleMbps,omitempty"` // one connection (what a single download gets)
+	DomDown    float64      `json:"domesticDownMbps,omitempty"`
+	IntlDown   float64      `json:"intlDownMbps,omitempty"`
+	Routes     []RouteSpeed `json:"routes,omitempty"` // download per route (full test)
+	IdleMs     float64      `json:"idleMs"`
+	IdleJitter float64      `json:"idleJitterMs"`
+	DownLoaded float64      `json:"downLoadedMs"`
+	UpLoaded   float64      `json:"upLoadedMs"`
+	BloatMs    float64      `json:"bloatMs"`
+	Grade      string       `json:"grade"`
+	RPM        int          `json:"rpm"` // round trips per minute under load (higher = more responsive)
+	RPMLabel   string       `json:"rpmLabel"`
+	LossPct    float64      `json:"lossUnderLoadPct"`
+	Stability  float64      `json:"stability"`
+	PlanPct    float64      `json:"planPct,omitempty"` // download as % of plan speed
+	DataMB     float64      `json:"dataMB"`
+	Phases     []Phase      `json:"phases"`
+	Stopped    bool         `json:"stopped,omitempty"`
+	Error      string       `json:"error,omitempty"`
+	Legacy     bool         `json:"legacy,omitempty"`
 }
 
 // Progress is reported while a test runs.
@@ -131,7 +150,7 @@ func (o *Options) phaseDur() time.Duration {
 func (o Options) Plan() []Phase {
 	var p []Phase
 	add := func(s Server, dir string, streams int) {
-		p = append(p, Phase{Server: s.Name, Provider: s.Provider, Domestic: s.Domestic, Direction: dir, Streams: streams})
+		p = append(p, Phase{Server: s.Name, Provider: s.Provider, Domestic: s.Domestic, Route: s.Route, Note: s.Note, Direction: dir, Streams: streams})
 	}
 	add(Cloudflare, "down", 0)
 	add(Cloudflare, "up", 0)
@@ -139,15 +158,40 @@ func (o Options) Plan() []Phase {
 		return p
 	}
 	add(Cloudflare, "down", 1)
-	if len(o.Domestic) > 0 {
-		add(o.Domestic[0], "down", 0)
+	isp, exch := o.byRoute("isp"), o.byRoute("exchange")
+	if o.Mode == Standard {
+		if isp != nil {
+			add(*isp, "down", 0)
+		} else if exch != nil {
+			add(*exch, "down", 0)
+		} else if len(o.Domestic) > 0 {
+			add(o.Domestic[0], "down", 0)
+		}
 	}
 	if o.Mode == Full {
+		if isp != nil {
+			add(*isp, "down", 0)
+		}
+		if exch != nil {
+			add(*exch, "down", 0)
+		}
+		if isp == nil && exch == nil && len(o.Domestic) > 0 {
+			add(o.Domestic[0], "down", 0)
+		}
 		if len(o.Domestic) > 0 {
-			add(o.Domestic[0], "up", 0)
+			up := o.Domestic[0]
+			if isp != nil {
+				up = *isp
+			}
+			add(up, "up", 0)
+		}
+		if o.Cache != nil {
+			add(*o.Cache, "down", 0)
 		}
 		if len(o.International) > 0 {
-			add(o.International[0], "down", 0)
+			s := o.International[0]
+			s.Route = "intl"
+			add(s, "down", 0)
 		}
 		if o.AllowMLab {
 			p = append(p, Phase{Server: "M-Lab (nearest)", Provider: "mlab", Direction: "down", Streams: 1})
@@ -155,6 +199,16 @@ func (o Options) Plan() []Phase {
 		}
 	}
 	return p
+}
+
+// byRoute returns the first domestic server on a route.
+func (o Options) byRoute(route string) *Server {
+	for i := range o.Domestic {
+		if o.Domestic[i].Route == route {
+			return &o.Domestic[i]
+		}
+	}
+	return nil
 }
 
 // EstimateMB predicts data use, so the user can decide before starting.
@@ -434,6 +488,9 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 				if ph.Mbps > res.DownMbps {
 					res.DownMbps = ph.Mbps
 				}
+				if ph.Route != "" {
+					res.Routes = append(res.Routes, RouteSpeed{Route: ph.Route, Server: ph.Server, Note: ph.Note, Mbps: ph.Mbps})
+				}
 				if ph.Domestic && ph.Mbps > res.DomDown {
 					res.DomDown = ph.Mbps
 				}
@@ -514,7 +571,11 @@ func (r *Result) sanitize() {
 }
 
 func findServer(o Options, ph Phase) Server {
-	for _, s := range append(append([]Server{Cloudflare}, o.Domestic...), o.International...) {
+	all := append(append([]Server{Cloudflare}, o.Domestic...), o.International...)
+	if o.Cache != nil {
+		all = append(all, *o.Cache)
+	}
+	for _, s := range all {
 		if s.Name == ph.Server && s.Provider == ph.Provider {
 			return s
 		}
@@ -580,7 +641,13 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 		return false
 	}
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 32, ForceAttemptHTTP2: false, TLSHandshakeTimeout: 8 * time.Second}}
+	// cnt is what's measured. Downloads count bytes as they arrive. Uploads count
+	// a request's bytes only once the server has answered it: Windows accepts
+	// several MB into its send buffer at once, so counting bytes as they're handed
+	// over would report impossible speeds on short tests.
 	var cnt atomic.Int64
+	var sent atomic.Int64       // upload bytes handed over (for the data limit)
+	var lastCredit atomic.Int64 // unix nanos of the last counted upload
 	var lastErr atomic.Value
 	var wg sync.WaitGroup
 	for i := 0; i < n; i++ {
@@ -590,12 +657,16 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 			chunk := make([]byte, 64<<10)
 			rand.Read(chunk)
 			buf := make([]byte, 64<<10)
+			size := int64(256 << 10) // upload request size: grows while requests finish quickly
 			for ctx.Err() == nil {
 				var req *http.Request
+				var reqStart time.Time
 				if upload {
-					body := io.LimitReader(&countingReader{n: &cnt, tot: total, ctx: ctx, buf: chunk, over: overBudget}, 25<<20)
+					body := io.LimitReader(&countingReader{n: &sent, tot: total, ctx: ctx, buf: chunk, over: overBudget}, size)
 					req, _ = http.NewRequestWithContext(ctx, "POST", url, body)
+					req.ContentLength = size
 					req.Header.Set("Content-Type", "application/octet-stream")
+					reqStart = time.Now()
 				} else {
 					req, _ = http.NewRequestWithContext(ctx, "GET", url, nil)
 				}
@@ -625,6 +696,11 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 					}
 				} else {
 					io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+					cnt.Add(size) // the server answered, so it received the whole request
+					lastCredit.Store(time.Now().UnixNano())
+					if time.Since(reqStart) < 700*time.Millisecond && size < 32<<20 {
+						size *= 2
+					}
 				}
 				resp.Body.Close()
 			}
@@ -643,7 +719,11 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 		}
 		now := time.Now()
 		cur := cnt.Load()
-		overBudget(cur)
+		if upload {
+			overBudget(sent.Load())
+		} else {
+			overBudget(cur)
+		}
 		// slow start is over after a second, or sooner on a fast line with a data limit
 		if warmAt.IsZero() && (now.Sub(start) >= time.Second || (budget > 0 && cur >= budget/5)) {
 			warmBytes, warmAt = cur, now
@@ -663,7 +743,10 @@ func transfer(parent context.Context, url string, upload bool, n int, dur time.D
 	wg.Wait()
 	end := time.Now()
 	r := transferResult{bytes: cnt.Load(), samples: samples, limited: limited.Load() && parent.Err() == nil}
-	if !warmAt.IsZero() && end.Sub(warmAt) > 50*time.Millisecond {
+	if upload && lastCredit.Load() > 0 {
+		end = time.Unix(0, lastCredit.Load()) // uploads in flight at the end weren't counted
+	}
+	if !warmAt.IsZero() && end.Sub(warmAt) > 50*time.Millisecond && cnt.Load() > warmBytes {
 		r.mbps = float64(cnt.Load()-warmBytes) * 8 / end.Sub(warmAt).Seconds() / 1e6
 	}
 	if r.mbps == 0 && r.bytes > 0 && end.Sub(start) > 0 { // finished before slow start was over

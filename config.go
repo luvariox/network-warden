@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,7 +126,74 @@ type NetworkPrefs struct {
 	Watch        bool       `json:"watch"`          // network watch (devices) — off by default
 	RouterAccess bool       `json:"routerAccess"`
 	Router       RouterPref `json:"router"`
-	SpeedPlan    float64    `json:"speedPlanMbps,omitempty"`
+	SpeedPlan    float64    `json:"speedPlanMbps,omitempty"` // older versions; moved into Plan.DownMbps
+	Plan         ISPPlan    `json:"plan"`
+}
+
+// ISPPlan is what the user pays for on a network. Every field is optional: blank
+// (zero) means "I don't know", and reports then show measured values without
+// pass/fail. Kept generic for any country and ISP.
+type ISPPlan struct {
+	ISP        string  `json:"isp,omitempty"`
+	Name       string  `json:"name,omitempty"`       // package name
+	CustomerID string  `json:"customerId,omitempty"` // shown in reports for complaints (hidden in privacy mode)
+	DownMbps   float64 `json:"downMbps,omitempty"`
+	UpMbps     float64 `json:"upMbps,omitempty"`
+	Contention int     `json:"contention,omitempty"` // 8 means 1:8 (a guaranteed floor of speed/8)
+	LocalMbps  float64 `json:"localMbps,omitempty"`  // promised speed inside the country (local exchange, e.g. BDIX)
+	CacheMbps  float64 `json:"cacheMbps,omitempty"`  // promised speed to caches (YouTube, Facebook, game downloads)
+	UptimePct  float64 `json:"uptimePct,omitempty"`  // promised availability, e.g. 99.5
+	Price      float64 `json:"price,omitempty"`      // per month
+	Currency   string  `json:"currency,omitempty"`
+	IPv4       string  `json:"ipv4,omitempty"`    // public | shared (CGNAT) | ""
+	IPv6       string  `json:"ipv6,omitempty"`    // static | dynamic | none | ""
+	Support    string  `json:"support,omitempty"` // support email or phone, for the complaint draft
+}
+
+// FloorMbps is the guaranteed minimum download for a contention ratio (0 = unknown).
+func (p ISPPlan) FloorMbps() float64 {
+	if p.DownMbps <= 0 || p.Contention <= 0 {
+		return 0
+	}
+	return p.DownMbps / float64(p.Contention)
+}
+
+func clampF(v *float64, lo, hi float64) {
+	if *v < lo || math.IsNaN(*v) {
+		*v = lo
+	}
+	if *v > hi {
+		*v = hi
+	}
+}
+
+func (p *ISPPlan) clean() {
+	trim := func(s *string, n int) {
+		*s = strings.TrimSpace(*s)
+		if len(*s) > n {
+			*s = (*s)[:n]
+		}
+	}
+	trim(&p.ISP, 80)
+	trim(&p.Name, 80)
+	trim(&p.CustomerID, 60)
+	trim(&p.Currency, 8)
+	trim(&p.Support, 120)
+	clampF(&p.DownMbps, 0, 100000)
+	clampF(&p.UpMbps, 0, 100000)
+	clampF(&p.LocalMbps, 0, 100000)
+	clampF(&p.CacheMbps, 0, 100000)
+	clampF(&p.UptimePct, 0, 100)
+	clampF(&p.Price, 0, 1e9)
+	if p.Contention < 0 || p.Contention > 1000 {
+		p.Contention = 0
+	}
+	if p.IPv4 != "public" && p.IPv4 != "shared" {
+		p.IPv4 = ""
+	}
+	if p.IPv6 != "static" && p.IPv6 != "dynamic" && p.IPv6 != "none" {
+		p.IPv6 = ""
+	}
 }
 
 // RouterPref holds router access settings (credentials are encrypted with DPAPI).
@@ -173,7 +241,8 @@ type Config struct {
 	Privacy              PrivacyCfg              `json:"privacy"`
 	Dashboard            DashboardCfg            `json:"dashboard"`
 	UpdateCheck          bool                    `json:"updateCheck"`
-	Metrics              bool                    `json:"metrics"` // Prometheus /metrics
+	OutsideChecks        bool                    `json:"outsideChecks"` // Globalping checks of failing servers
+	Metrics              bool                    `json:"metrics"`       // Prometheus /metrics
 	DailyCSV             bool                    `json:"dailyCsv"`
 	HistoryStats         []string                `json:"historyStats,omitempty"`
 }
@@ -224,7 +293,7 @@ func defaultConfig() *Config {
 		Apps:        map[string]bool{},
 		Networks:    map[string]NetworkPrefs{},
 		Firewall:    FirewallCfg{Mode: "watch"},
-		UpdateCheck: true,
+		UpdateCheck: true, OutsideChecks: true,
 	}
 	c.Groups, c.Targets = catalogue()
 	applyPreset(c, "balanced")
@@ -237,14 +306,6 @@ func (c *Config) validate() error {
 		return fmt.Errorf("dashboard port must be 1024–65535")
 	}
 	clampI := func(v *int, lo, hi int) {
-		if *v < lo {
-			*v = lo
-		}
-		if *v > hi {
-			*v = hi
-		}
-	}
-	clampF := func(v *float64, lo, hi float64) {
 		if *v < lo {
 			*v = lo
 		}
@@ -341,6 +402,14 @@ func (c *Config) validate() error {
 	if c.Networks == nil {
 		c.Networks = map[string]NetworkPrefs{}
 	}
+	for k, n := range c.Networks {
+		if n.Plan.DownMbps == 0 && n.SpeedPlan > 0 {
+			n.Plan.DownMbps = n.SpeedPlan // from older versions
+		}
+		n.SpeedPlan = 0
+		n.Plan.clean()
+		c.Networks[k] = n
+	}
 	if c.Apps == nil {
 		c.Apps = map[string]bool{}
 	}
@@ -388,6 +457,7 @@ func loadConfig(path string) (*Config, error) {
 // the user's own choices for existing ones.
 func mergeCatalogue(c *Config) {
 	groups, targets := catalogue()
+	repairRetired(c, targets)
 	have := map[string]bool{}
 	for _, g := range c.Groups {
 		have[g.ID] = true

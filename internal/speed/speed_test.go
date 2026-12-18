@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -184,5 +185,33 @@ func TestSanitize(t *testing.T) {
 	r.sanitize()
 	if _, err := json.Marshal(r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A server that reads uploads at about 2 MB/s (16 Mbps). Counting bytes as they
+// enter the send buffer used to report many times that.
+func TestUploadIsNotInflatedBySendBuffers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := r.Body.Read(buf)
+			if n > 0 {
+				time.Sleep(time.Duration(n) * time.Second / (2 << 20)) // ~2 MB/s per connection
+			}
+			if err != nil {
+				break
+			}
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	var total atomic.Int64
+	r := transfer(context.Background(), srv.URL, true, 2, 4*time.Second, 0, &total, func(float64, float64) {})
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	// two connections at ~16 Mbps each: about 32 Mbps
+	if r.mbps < 15 || r.mbps > 50 {
+		t.Fatalf("measured %.1f Mbps, expected about 32", r.mbps)
 	}
 }

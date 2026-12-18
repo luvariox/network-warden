@@ -55,6 +55,7 @@ type TargetState struct {
 	stats    Stats
 	status   string
 	detail   string
+	out      outsideState // removed-server detection and outside checks
 }
 
 // AdapterView adds live rates to the adapter information.
@@ -401,7 +402,10 @@ func (e *Engine) resolve(ts *TargetState) (net.IP, error) {
 		if ip != nil {
 			return ip, nil // keep the last good IP: DNS trouble must not look like packet loss
 		}
-		return nil, fmt.Errorf("cannot resolve %s", t.Host)
+		if err == nil {
+			err = fmt.Errorf("no addresses")
+		}
+		return nil, fmt.Errorf("cannot resolve %s: %w", t.Host, err)
 	}
 	e.mu.Lock()
 	ts.ip, ts.resolvedAt = ips[0], time.Now()
@@ -418,9 +422,15 @@ func (e *Engine) probe(ts *TargetState, iv time.Duration) {
 	detail := ""
 	ip, err := e.resolve(ts)
 	if err != nil {
-		e.record(ts, -1, err.Error())
+		e.noteLookup(ts, probe.NameNotFound(err), false)
+		msg := err.Error()
+		if probe.NameNotFound(err) {
+			msg = "The name " + t.Host + " doesn't exist (DNS says no such host)"
+		}
+		e.record(ts, -1, msg)
 		return
 	}
+	notFound := false
 	switch t.Method {
 	case "icmp":
 		to := 2 * time.Second
@@ -469,6 +479,7 @@ func (e *Engine) probe(ts *TargetState, iv time.Duration) {
 	case "http":
 		r, err := probe.HTTP(t.Host, 10*time.Second, probe.HTTPOptions{})
 		if err != nil {
+			notFound = probe.NameNotFound(err)
 			detail = probe.ShortErr(err)
 		} else {
 			detail = fmt.Sprintf("DNS %s · connect %s · TLS %s · first byte %s · HTTP %d",
@@ -483,6 +494,7 @@ func (e *Engine) probe(ts *TargetState, iv time.Duration) {
 			}
 		}
 	}
+	e.noteLookup(ts, notFound, v >= 0)
 	e.record(ts, v, detail)
 }
 
@@ -601,6 +613,10 @@ func (e *Engine) windowFor(ts *TargetState) time.Duration {
 func (e *Engine) computeStatsLocked(ts *TargetState, now time.Time) {
 	ts.stats = ComputeStats(ts.raw, now.Add(-e.windowFor(ts)).UnixMilli())
 	ts.status = StatusFor(ts.stats, ts.baseline, ts.T.Method, e.cfg.Thresholds)
+	if ts.out.nxCount >= nameGoneAfter {
+		ts.status = "gone"
+	}
+	trackFailingLocked(ts, now)
 }
 
 // ComputeStats summarises samples newer than from (unix ms).
@@ -663,11 +679,11 @@ func StatusFor(st Stats, baseline float64, method string, th Thresholds) string 
 			level = l
 		}
 	}
-	if st.Loss >= th.LossBad {
+	// One lost sample is only "degraded": slow checks (every 2 min) keep few
+	// samples, and a single miss would otherwise read as 33% loss and turn red.
+	if st.Loss >= th.LossBad && st.Lost >= 2 {
 		raise(2)
-	} else if st.Loss >= th.LossWarn && st.Lost >= 1 && st.N >= 5 {
-		raise(1)
-	} else if st.Lost >= 1 && st.N < 5 {
+	} else if st.Lost >= 1 && (st.Loss >= th.LossWarn || st.N < 5) {
 		raise(1)
 	}
 	if baseline > 0 && st.Avg > 0 {
@@ -737,6 +753,7 @@ func (e *Engine) housekeeping() {
 		e.every("baselines", true, 5*time.Minute, 5*time.Minute, e.saveBaselines)
 		e.every("usage", true, time.Minute, time.Minute, e.saveUsage)
 		e.every("update", cfg.UpdateCheck, 24*time.Hour, 5*time.Minute, e.checkUpdate)
+		e.every("outside", cfg.OutsideChecks, time.Minute, 3*time.Minute, e.autoOutsideChecks)
 		e.every("weekly", cfg.Notify.WeeklySum, time.Hour, 10*time.Minute, e.maybeWeeklySummary)
 		e.every("dailycsv", cfg.DailyCSV, time.Hour, 15*time.Minute, e.maybeDailyCSV)
 		e.lanTick(cfg)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { live, router, toasts } from '../lib/state.svelte'
-  import { post, type TargetView, type TraceResult } from '../lib/api'
-  import { ms, pct, levelClass, levelLabel } from '../lib/format'
+  import { post, type TargetView, type TraceResult, type OutsideView } from '../lib/api'
+  import { ms, pct, levelClass, levelLabel, ago } from '../lib/format'
   import Spark from '../components/Spark.svelte'
   import TraceView from '../components/TraceView.svelte'
 
@@ -37,6 +37,25 @@
       tracing = ''
     }
   }
+  // "is it me or the server?"
+  let checking = $state('')
+  const failing = (t: TargetView) => t.status === 'down' || t.status === 'bad' || t.status === 'gone'
+  const theirs = (t: TargetView) => t.status === 'gone' || t.outside?.verdict === 'down' || t.outside?.verdict === 'gone'
+  const verdictText: Record<string, string> = { down: 'Down for everyone', gone: 'Removed by its owner', country: 'Fails from your country only', elsewhere: 'Works for others', unknown: 'No clear answer' }
+  const verdictClass: Record<string, string> = { down: 'muted', gone: 'muted', country: 'warn', elsewhere: 'bad', unknown: 'muted' }
+  async function checkOutside(t: TargetView) {
+    checking = t.id
+    try {
+      const v = await post<OutsideView>('/api/servers/outside', { id: t.id })
+      toasts.show(t.name + ': ' + verdictText[v.verdict], v.verdict === 'elsewhere' ? 'error' : 'info')
+      live.refresh()
+    } catch (e) {
+      toasts.error(e)
+    } finally {
+      checking = ''
+    }
+  }
+
   async function hide(t: TargetView) {
     if (!confirm(`Stop checking "${t.name}"? You can bring automatic servers back under Settings → Servers.`)) return
     try {
@@ -96,6 +115,23 @@
                 {#if t.auto}<span class="pill muted" title="Found automatically for your network">auto</span>{/if}
                 <br /><small class="muted mono">{t.method}{t.port ? ' ' + t.port : ''} · {t.host}</small>
                 {#if t.detail}<br /><small class="muted">{t.detail}</small>{/if}
+                {#if t.status === 'gone' && !t.outside}<br /><small class="note">This server's name no longer exists, so its owner probably removed it. It doesn't count against your network.</small>{/if}
+                {#if t.outside}
+                  <div class="outside">
+                    <span class="pill {verdictClass[t.outside.verdict]}">{verdictText[t.outside.verdict]}</span>
+                    <small>{t.outside.explain}</small>
+                    <details>
+                      <summary><small class="muted">Tested from outside {ago(t.outside.at)} by Globalping</small></summary>
+                      <ul>
+                        {#each t.outside.probes as p}
+                          <li><small><span class={p.ok ? 'ok' : 'bad'}>{p.ok ? '✓' : '✗'}</span> {p.country}{p.city ? ', ' + p.city : ''}{p.network ? ' · ' + p.network : ''}{p.detail ? ' · ' + p.detail : ''}</small></li>
+                        {/each}
+                      </ul>
+                    </details>
+                  </div>
+                {:else if failing(t) && t.failingSince}
+                  <br /><small class="muted">Failing since {ago(t.failingSince)}.</small>
+                {/if}
               </td>
               <td><span class="pill {levelClass(t.status)}">{levelLabel(t.status)}</span></td>
               <td class="num">{ms(t.stats.avg)}</td>
@@ -108,9 +144,14 @@
                 {#if t.method === 'icmp' || t.method === 'tcp' || t.method === 'http' || t.method === 'udp' || t.method === 'dns'}
                   <button class="small" disabled={!!tracing} onclick={() => runTrace(t)}>{tracing === t.id ? 'Tracing…' : 'Trace route'}</button>
                 {/if}
+                {#if failing(t) && t.status !== 'gone'}
+                  <button class="small" disabled={checking === t.id} onclick={() => checkOutside(t)} title="Ask test points in your country and abroad whether they can reach it">{checking === t.id ? 'Checking… (up to 30 s)' : 'Check from outside'}</button>
+                {/if}
                 {#if t.auto}
                   <button class="small ghost" title="Keep this server" onclick={() => pin(t)}>Keep</button>
-                  <button class="small ghost" title="Stop checking" onclick={() => hide(t)}>✕</button>
+                {/if}
+                {#if t.auto || theirs(t)}
+                  <button class="small ghost" title="Stop checking this server" aria-label="Stop checking {t.name}" onclick={() => hide(t)}>✕</button>
                 {/if}
               </td>
             </tr>
@@ -126,4 +167,7 @@
 <style>
   td.bad { color: var(--bad); font-weight: 600; }
   .actions { white-space: nowrap; text-align: right; }
+  .outside { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; max-width: 520px; }
+  .outside ul { margin: 2px 0 0; padding-left: 16px; }
+  .note { display: inline-block; margin-top: 3px; background: var(--panel-2); padding: 2px 6px; border-radius: 4px; }
 </style>

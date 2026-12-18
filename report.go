@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"math"
+	"net"
 	"regexp"
 	"sort"
 	"strings"
@@ -146,7 +147,7 @@ func (e *Engine) BuildSummary(from, to time.Time, o ReportOptions) Summary {
 	cfg := e.Config()
 	s.PlanMbps = cfg.Speed.PlanDownMbps
 	if o.Network != "" {
-		if p := cfg.netPrefs(o.Network).SpeedPlan; p > 0 {
+		if p := cfg.netPrefs(o.Network).Plan.DownMbps; p > 0 {
 			s.PlanMbps = p
 		}
 	}
@@ -282,7 +283,9 @@ func mean(v []float64) float64 {
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
-var ipRe = regexp.MustCompile(`\b(\d{1,3}\.){3}\d{1,3}\b|\b([0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b`)
+// IPv4 addresses, and anything that looks like an IPv6 address (checked with
+// net.ParseIP, so shortened forms like 2001:db8::7 and prefixes are caught too).
+var ipRe = regexp.MustCompile(`\b(\d{1,3}\.){3}\d{1,3}\b|[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}`)
 
 // redact hides IP addresses when privacy mode is on (keeps well-known public resolvers).
 func redact(s string, on bool) string {
@@ -290,6 +293,16 @@ func redact(s string, on bool) string {
 		return s
 	}
 	return ipRe.ReplaceAllStringFunc(s, func(ip string) string {
+		if strings.Contains(ip, ":") {
+			if net.ParseIP(ip) == nil && net.ParseIP(ip+"0") == nil { // "2001:db8::" or "2001:db8:1:" (prefixes)
+				return ip // a time like 12:30:45, not an address
+			}
+			switch ip {
+			case "2606:4700:4700::1111", "2001:4860:4860::8888":
+				return ip
+			}
+			return "x:x::x"
+		}
 		switch ip {
 		case "1.1.1.1", "8.8.8.8", "9.9.9.9", "1.0.0.1", "8.8.4.4":
 			return ip
@@ -308,6 +321,10 @@ var reportTmpl = template.Must(template.New("r").Funcs(template.FuncMap{
 	},
 	"dur":   func(ms int64) string { return humanDur(time.Duration(ms) * time.Millisecond) },
 	"lines": func(s string) []string { return strings.Split(s, "\n") },
+	"verdictText": func(v string) string {
+		return map[string]string{"met": "✓ Met", "short": "✗ Below promise", "fail": "✗ Below guaranteed minimum"}[v]
+	},
+	"verdictClass": func(v string) string { return map[string]string{"met": "ok", "short": "warn", "fail": "bad"}[v] },
 }).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Network report {{date .S.From}} – {{date .S.To}}</title>
 <style>
 body{font:14px/1.5 system-ui,Segoe UI,sans-serif;color:#1a1d24;max-width:1000px;margin:24px auto;padding:0 16px}
@@ -330,6 +347,15 @@ Generated {{.Now}} by Network Warden {{.Version}}. Times are local ({{.TZ}}).</p
 <tr><td>Packet loss evening vs rest</td><td>{{printf "%.2f" .S.EveningLoss}}% vs {{printf "%.2f" .S.RestLoss}}%</td></tr>{{end}}
 {{if .S.SpeedTests}}<tr><td>Speed (median of {{.S.SpeedTests}} tests)</td><td>{{printf "%.0f" .S.MedianDown}} Mbps down / {{printf "%.0f" .S.MedianUp}} Mbps up{{if .S.PlanPct}} — {{printf "%.0f" .S.PlanPct}}% of the {{printf "%.0f" .S.PlanMbps}} Mbps plan{{end}}</td></tr>{{end}}
 </table>
+{{with .P}}<h2>Your plan vs reality</h2>
+{{if .Known}}<p class="meta">{{if .Plan.ISP}}{{.Plan.ISP}}{{end}}{{if .Plan.Name}} · {{.Plan.Name}}{{end}}{{if .Plan.CustomerID}} · customer ID {{.Plan.CustomerID}}{{end}}{{if .Plan.Price}} · {{printf "%g" .Plan.Price}} {{.Plan.Currency}} a month{{end}}</p>{{end}}
+<table><tr><th>What</th><th>Promised</th><th>Measured</th><th></th></tr>
+{{range .Rows}}<tr><td>{{.What}}{{if .Note}}<br><small>{{.Note}}</small>{{end}}</td><td>{{.Promised}}</td><td>{{.Measured}}</td><td class="{{verdictClass .Verdict}}">{{verdictText .Verdict}}</td></tr>{{end}}</table>
+<p class="meta">{{if not .Known}}No plan details were entered, so measurements are shown without pass/fail. Add what you pay for under Network → Settings for this network. {{end}}Speeds count as met at 80% or more of the promise (protocol overhead and busy hours take some). {{if not .Tests}}No speed tests ran in this period; run a full speed test to measure each route. {{end}}</p>
+{{if .Message}}<p><b>Message for your ISP</b> (copy and send with this report)</p><pre>Subject: {{.Subject}}
+
+{{.Message}}</pre>{{end}}
+{{end}}
 <h2>Your connection</h2>
 {{with .C}}<table class="kv">
 {{if .ISP}}<tr><td>Internet provider</td><td>{{.ISP}}{{if .ASN}} (AS{{.ASN}}{{if .ASName}} {{.ASName}}{{end}}){{end}}</td></tr>{{end}}
@@ -417,7 +443,7 @@ func (e *Engine) reportConnection(o ReportOptions, names map[string]string) repo
 	if !o.Privacy { // address changes during the period, whatever the report filters
 		evs, _ := e.store.Events(store.EventFilter{From: o.From, To: o.To, Network: o.Network, Limit: 20000})
 		for _, ev := range evs {
-			if ev.Kind == "change" && (ev.Title == "Public IP changed" || strings.HasPrefix(ev.Title, "Switched network")) {
+			if ev.Kind == "change" && (ev.Title == "Public IP changed" || ev.Title == "IPv6 prefix changed" || strings.HasPrefix(ev.Title, "Switched network")) {
 				c.IPChanges = append(c.IPChanges, ev)
 			}
 		}
@@ -471,7 +497,7 @@ func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
 	}
 	zone, _ := time.Now().Zone()
 	return reportTmpl.Execute(w, map[string]any{
-		"S": s, "O": o, "C": e.reportConnection(o, names), "Events": evs, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
+		"S": s, "O": o, "C": e.reportConnection(o, names), "P": e.planCheck(o, s), "Events": evs, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
 		"Now": time.Now().Format("Jan 2, 2006 15:04"), "Version": appVersion, "TZ": zone, "Persist": e.Config().Thresholds.PersistSec,
 	})
 }

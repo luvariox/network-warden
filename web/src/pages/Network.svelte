@@ -31,6 +31,7 @@
     if (s.net.key && s.net.key !== prefsKey) {
       prefsKey = s.net.key
       prefs = structuredClone($state.snapshot(s.netPrefs))
+      if (prefs && !prefs.plan) prefs.plan = {}
       if (!prefs.router) prefs.router = { type: 'openwrt', address: '', username: '', insecureTLS: false, syslog: false }
       if (!prefs.router.type) prefs.router.type = 'openwrt'
     }
@@ -106,7 +107,37 @@
             <option value="other">Other</option>
           </select>
         </label>
-        <label class="field"><span>Plan download speed (Mbps) for this network</span><input type="number" min="0" placeholder="e.g. 100" bind:value={prefs.speedPlanMbps} /></label>
+        <details class="plan" open={!!prefs.plan?.downMbps}>
+          <summary><b>Your internet plan</b> <small class="muted">— optional, used in reports to compare what you pay for with what you get</small></summary>
+          {#if prefs.plan}
+            <p class="muted small">Fill in only what you know; leave the rest blank. Blank means "I don't know", and reports then show the measurements without pass or fail.</p>
+            <div class="grid2">
+              <label class="field"><span>Internet provider</span><input bind:value={prefs.plan.isp} placeholder={n.isp || 'e.g. your ISP'} /></label>
+              <label class="field"><span>Package name</span><input bind:value={prefs.plan.name} placeholder="e.g. Home 100" /></label>
+              <label class="field"><span>Download speed (Mbps)</span><input type="number" min="0" bind:value={prefs.plan.downMbps} placeholder="e.g. 80" /></label>
+              <label class="field"><span>Upload speed (Mbps)</span><input type="number" min="0" bind:value={prefs.plan.upMbps} placeholder="often the same" /></label>
+              <label class="field"><span>Sharing ratio (contention)</span>
+                <span class="row nowrap">1 : <input type="number" min="0" max="1000" bind:value={prefs.plan.contention} placeholder="e.g. 8" style="width:90px" /></span>
+                {#if prefs.plan.downMbps && prefs.plan.contention}<small class="muted">Guaranteed minimum: {(prefs.plan.downMbps / prefs.plan.contention).toFixed(1)} Mbps</small>{/if}
+              </label>
+              <label class="field"><span>Promised uptime (%)</span><input type="number" min="0" max="100" step="0.1" bind:value={prefs.plan.uptimePct} placeholder="e.g. 99.5" /></label>
+              <label class="field"><span>Speed inside your country (Mbps)</span><input type="number" min="0" bind:value={prefs.plan.localMbps} placeholder="e.g. BDIX / local exchange" /></label>
+              <label class="field"><span>Speed to caches (Mbps)</span><input type="number" min="0" bind:value={prefs.plan.cacheMbps} placeholder="YouTube, Facebook, game downloads" /></label>
+              <label class="field"><span>IPv4 address</span>
+                <select bind:value={prefs.plan.ipv4}><option value="">I don't know</option><option value="public">My own public address</option><option value="shared">Shared (CGNAT)</option></select>
+              </label>
+              <label class="field"><span>IPv6</span>
+                <select bind:value={prefs.plan.ipv6}><option value="">I don't know</option><option value="static">Fixed (static) prefix</option><option value="dynamic">Can change (dynamic)</option><option value="none">No IPv6</option></select>
+              </label>
+              <label class="field"><span>Price per month</span>
+                <span class="row nowrap"><input type="number" min="0" bind:value={prefs.plan.price} style="width:120px" /><input bind:value={prefs.plan.currency} placeholder="currency" style="width:90px" /></span>
+              </label>
+              <label class="field"><span>Customer ID</span><input bind:value={prefs.plan.customerId} autocomplete="off" placeholder="shown in reports for complaints" /></label>
+              <label class="field"><span>ISP support email or phone</span><input bind:value={prefs.plan.support} placeholder="for the complaint message" /></label>
+            </div>
+            <small class="muted">This stays on this PC. Reports hide the customer ID in privacy mode.</small>
+          {/if}
+        </details>
         <Toggle bind:checked={prefs.watch} label="Network watch: see devices on this network" hint="Lists phones, TVs and computers on your network and alerts when new ones join. Off by default; only turn on for networks you manage." />
         <Toggle bind:checked={prefs.routerAccess} label="Router access" hint="Optional. Lets Network Warden read your router for per-device traffic and DNS lookups. Everything else works without it." />
         {#if prefs.routerAccess}
@@ -228,6 +259,11 @@
 
 <style>
   th { width: 150px; }
+  .plan { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+  .plan summary { cursor: pointer; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 14px; margin: 8px 0; }
+  .nowrap { flex-wrap: nowrap; gap: 6px; align-items: center; }
+  .small { font-size: 12px; }
   .router { border-left: 3px solid var(--accent-soft); padding-left: 12px; }
   tr.badhop td { background: var(--bad-soft); }
 </style>

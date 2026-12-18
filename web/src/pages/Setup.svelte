@@ -99,11 +99,12 @@
       {:else}<p class="muted">Detecting…</p>{/if}
     {:else if step === 2}
       <h2>What speed do you pay for? <small class="muted">(optional)</small></h2>
-      <p>If you enter it, speed tests and reports show what share of your plan you actually get. That's useful when complaining to your ISP.</p>
+      <p>If you enter it, speed tests and reports show what share of your plan you actually get. That's useful when complaining to your ISP. Leave it blank if you don't know.</p>
       <div class="row">
         <label class="field"><span>Download (Mbps)</span><input type="number" min="0" bind:value={planDown} placeholder="e.g. 100" /></label>
         <label class="field"><span>Upload (Mbps)</span><input type="number" min="0" bind:value={planUp} placeholder="e.g. 100" /></label>
       </div>
+      <p class="muted" style="margin-top:10px">More details, such as the sharing ratio (like 1:8), speed inside your country, price and customer ID, can be added any time under <b>Network → Your internet plan</b>.</p>
       <p class="muted" style="margin-top:10px">Speed tests only run when you start them (or schedule them in Settings). Each one shows how much data it will use first.</p>
     {:else if step === 3}
       <h2>How closely should it watch?</h2>

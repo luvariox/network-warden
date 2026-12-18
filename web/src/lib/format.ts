@@ -64,7 +64,7 @@ export function dateTime(t: number): string {
 }
 
 export function levelLabel(l: string): string {
-  return ({ ok: 'Good', warn: 'Degraded', bad: 'Bad', down: 'Down', unknown: 'Waiting', off: 'Off', info: 'Info', slow: 'Slow', fail: 'Not working', blocked: 'Blocked', outage: 'Service outage' } as Record<string, string>)[l] ?? l
+  return ({ ok: 'Good', warn: 'Degraded', bad: 'Bad', down: 'Down', gone: 'Name gone', unknown: 'Waiting', off: 'Off', info: 'Info', slow: 'Slow', fail: 'Not working', blocked: 'Blocked', outage: 'Service outage' } as Record<string, string>)[l] ?? l
 }
 
 export function levelClass(l: string): string {
@@ -76,6 +76,7 @@ export function levelClass(l: string): string {
       return 'warn'
     case 'bad':
     case 'down':
+    case 'gone':
     case 'fail':
     case 'blocked':
       return 'bad'

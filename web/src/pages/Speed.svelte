@@ -8,6 +8,8 @@
   const s = $derived(live.state!)
   const sp = $derived(s.speed)
   let mode = $state<'quick' | 'standard' | 'full'>('standard')
+  const routeOrder = ['isp', 'exchange', 'cache', 'intl']
+  const routeName: Record<string, string> = { isp: 'Inside your ISP', exchange: 'Local exchange', cache: 'Caches', intl: 'International' }
   let history = $state<SpeedResult[]>([])
   let shown = $state<SpeedResult | null>(null)
   const result = $derived(shown ?? sp.last ?? null)
@@ -15,7 +17,7 @@
   const modes = [
     { id: 'quick', name: 'Quick', desc: 'Download & upload, ~20 seconds' },
     { id: 'standard', name: 'Standard', desc: 'Adds latency under load and in-country vs international, ~45 seconds' },
-    { id: 'full', name: 'Full', desc: 'Adds single-connection speed and more servers, ~90 seconds' },
+    { id: 'full', name: 'Full', desc: 'Speed by route: inside your ISP, your country\'s exchange, caches and abroad. ~2 minutes' },
   ] as const
 
   async function loadHistory() {
@@ -127,6 +129,21 @@
         <div class="kpi"><span class="label">Responsiveness</span><span class="big">{result.grade || '–'}</span><small class="muted">{result.rpm ? result.rpm + ' RPM · ' + result.rpmLabel : ''}</small></div>
       </div>
       {#if result.grade}<p class="muted" style="margin-top:8px">{gradeHelp[result.grade] ?? ''}</p>{/if}
+      {#if result.routes?.length}
+        <h3 style="margin:14px 0 4px">Speed by route</h3>
+        <p class="muted small" style="margin:0 0 6px">Where your traffic goes changes the speed. Many ISPs are fast inside the country and slower abroad.</p>
+        <div class="grid four">
+          {#each routeOrder as r}
+            {@const x = result.routes.find((v) => v.route === r)}
+            {#if x}
+              <div class="kpi" title={x.server}><span class="label">{routeName[r]}</span><b>{mbps(x.mbps)}</b><small class="muted">{x.note || x.server}</small></div>
+            {/if}
+          {/each}
+        </div>
+        {#if !result.routes.some((v) => v.route === 'isp') && result.mode === 'full'}
+          <p class="muted small" style="margin:6px 0 0">No public speed test server was found inside your own ISP, so "inside your ISP" can't be measured separately. The local exchange result is the closest.</p>
+        {/if}
+      {/if}
       <div class="grid four" style="margin-top:6px">
         {#if result.domesticDownMbps}<div class="kpi"><span class="label">In-country download</span><b>{mbps(result.domesticDownMbps)}</b></div>{/if}
         {#if result.intlDownMbps}<div class="kpi"><span class="label">International download</span><b>{mbps(result.intlDownMbps)}</b></div>{/if}
@@ -145,7 +162,7 @@
               <tbody>
                 {#each result.phases as p}
                   <tr>
-                    <td>{p.server} <small class="muted">{p.provider}{p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}{#if p.limited}<br /><small class="muted">ended early: data limit reached</small>{/if}</td>
+                    <td>{p.server} <small class="muted">{p.provider}{p.route ? ' · ' + routeName[p.route] : p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}{#if p.limited}<br /><small class="muted">ended early: data limit reached</small>{/if}</td>
                     <td>{p.direction}</td><td class="num">{p.streams}</td><td class="num">{mbps(p.mbps)}</td>
                     <td class="num">{ms(p.loadedMs)}</td><td class="num">{pct(p.lossPct, 1)}</td><td class="num">{p.stability || '–'}</td>
                   </tr>

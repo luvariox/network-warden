@@ -105,6 +105,13 @@ func Describe(k Kind) string {
 }
 
 // ShortErr trims Go's verbose network errors.
+// NameNotFound reports a lookup that failed because the name doesn't exist
+// (as opposed to DNS being slow or unreachable).
+func NameNotFound(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
 func ShortErr(err error) string {
 	if err == nil {
 		return ""

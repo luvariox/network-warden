@@ -9,9 +9,20 @@ Newest version first. Each version lists what's **new**, what's **fixed** and wh
 - **Send feedback from the app:** report a bug, suggest an idea or share feedback. Network Warden fills in a GitHub issue for you, with optional app information that contains nothing personal.
 - **What's new:** this page. After each update, a banner tells you what changed.
 - **Your connection in reports:** reports now show your internet provider and network number (AS), public IPv4 and IPv6 addresses, the ISP's first router, connection type, router, DNS servers, whether your address is shared with other customers (CGNAT), and every address change during the report period, so your ISP can find your line. Privacy mode leaves the addresses out.
+- **Is it me or the server?** When a server keeps failing, Network Warden asks public test points in your country and abroad (Globalping) whether they can reach it. You'll see "Down for everyone", "Fails from your country only" or "Works for others", and servers that are down for everyone no longer make your network look bad. It runs a few times a day at most, or when you press **Check from outside**; switch it off under Settings → Data & privacy.
+- **Removed servers are recognised:** a server whose name no longer exists shows as "Name gone" and doesn't count against your connection.
+- **Your internet plan:** under Network, enter what you pay for: speed, sharing ratio (like 1:8), speed inside your country and to caches, uptime, IPv4/IPv6, price, customer ID. Every field is optional.
+- **Plan vs reality in reports:** each promise next to what was measured, with the guaranteed minimum from the sharing ratio, and a ready-to-send message for your ISP listing only what fell short.
+- **Speed by route:** the full speed test measures inside your ISP, your country's internet exchange (like BDIX), content caches (Google) and abroad separately, and says who actually served each one.
+- **IPv6 prefix tracking:** you'll see when your ISP gives your router a new IPv6 range (Windows also changes its own temporary addresses daily; those aren't counted).
 
 ### Fixed
 - Discord and webhook alerts couldn't be saved: the address was asked for again even though the test message worked.
+- Slow checks (websites every 2 minutes) turned red after a single missed answer. One miss now shows as degraded; two make it bad.
+- Upload speeds could be reported far too high (even above your network card's speed) because data waiting in Windows' send buffer was counted as sent.
+- Privacy mode in reports missed shortened IPv6 addresses like 2001:db8::7.
+- Built-in servers that their owners retired were replaced: DigitalOcean's test servers now use its current addresses, and Vultr Osaka and AWS Bahrain were removed. Your settings are updated automatically unless you edited those servers.
+- Speed tests skip in-country servers that don't answer, instead of reporting 0 for them.
 
 ## 2.0.0-beta.1 — December 17, 2026
 

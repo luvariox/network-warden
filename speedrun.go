@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,16 +65,16 @@ func (s *SpeedManager) options(mode string) speed.Options {
 	e := s.e
 	e.mu.RLock()
 	cc, key := e.net.Country, e.net.Key
-	plan := cfg.Speed.PlanDownMbps
-	if p := cfg.netPrefs(e.net.Key).SpeedPlan; p > 0 {
-		plan = p
+	plan, planUp := cfg.Speed.PlanDownMbps, cfg.Speed.PlanUpMbps
+	if p := cfg.netPrefs(e.net.Key).Plan; p.DownMbps > 0 {
+		plan, planUp = p.DownMbps, p.UpMbps
 	}
 	e.mu.RUnlock()
 	if mode == "" {
 		mode = cfg.Speed.Mode
 	}
 	o := speed.Options{Mode: speed.Mode(mode), PhaseSec: cfg.Speed.PhaseSec, Streams: cfg.Speed.Streams,
-		PlanDownMbps: plan, PlanUpMbps: cfg.Speed.PlanUpMbps, AllowMLab: cfg.Speed.AllowMLab}
+		PlanDownMbps: plan, PlanUpMbps: planUp, AllowMLab: cfg.Speed.AllowMLab}
 	o.KnownDownMbps, o.KnownUpMbps = s.knownSpeed(key)
 	switch {
 	case cfg.Speed.MaxTestMB > 0:
@@ -83,25 +85,36 @@ func (s *SpeedManager) options(mode string) speed.Options {
 	s.mu.Lock()
 	o.Domestic = s.servers["dom:"+cc]
 	o.International = s.servers["intl"]
+	if c := s.servers["cache"]; len(c) > 0 {
+		o.Cache = &c[0]
+	}
 	s.mu.Unlock()
 	return o
 }
 
 func (s *SpeedManager) prepareServers() {
 	s.e.mu.RLock()
-	cc := s.e.net.Country
+	cc, myASN, isp := s.e.net.Country, s.e.net.ASN, s.e.net.ISP
 	s.e.mu.RUnlock()
 	s.mu.Lock()
-	_, haveDom := s.servers["dom:"+cc]
 	_, haveIntl := s.servers["intl"]
 	s.mu.Unlock()
-	if !haveDom && cc != "" {
+	if cc != "" { // refreshed every test: servers come and go, and a down one would spoil a route
 		if list, err := speed.OoklaServers(geo.CountryName(cc), 10, true); err == nil {
+			list = reachableServers(list)
+			classifyRoutes(list, myASN, lookupASN)
+			list = append(ispServers(list, isp, myASN), list...)
 			s.mu.Lock()
 			s.servers["dom:"+cc] = list
 			s.mu.Unlock()
 		}
 	}
+	// who serves the Google file right now (it can change, so look every time)
+	c := speed.GoogleCache
+	c.Note = cacheNote(c.Host, myASN, lookupASN)
+	s.mu.Lock()
+	s.servers["cache"] = []speed.Server{c}
+	s.mu.Unlock()
 	if !haveIntl {
 		// Singapore is the best-connected hub for most of Asia; Frankfurt otherwise.
 		hub := "Singapore"
@@ -109,10 +122,116 @@ func (s *SpeedManager) prepareServers() {
 			hub = "Frankfurt"
 		}
 		if list, err := speed.OoklaServers(hub, 5, false); err == nil {
+			list = reachableServers(list)
 			s.mu.Lock()
 			s.servers["intl"] = list
 			s.mu.Unlock()
 		}
+	}
+}
+
+// lookupASN resolves a host and returns the network that owns its address.
+func lookupASN(host string) geo.ASNInfo {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	if err != nil || len(ips) == 0 {
+		return geo.ASNInfo{}
+	}
+	return geo.Lookup(ips[0])
+}
+
+// reachableServers drops servers that don't accept a connection right now, so
+// a route isn't measured against a server that's down (checked in parallel).
+func reachableServers(list []speed.Server) []speed.Server {
+	ok := make([]bool, len(list))
+	var wg sync.WaitGroup
+	for i, s := range list {
+		u, err := url.Parse(s.DownURL)
+		if err != nil {
+			continue
+		}
+		wg.Add(1)
+		go func(i int, hostport string) {
+			defer wg.Done()
+			c, err := net.DialTimeout("tcp", hostport, 3*time.Second)
+			if err == nil {
+				c.Close()
+				ok[i] = true
+			}
+		}(i, net.JoinHostPort(u.Hostname(), nonEmpty(u.Port(), "443")))
+	}
+	wg.Wait()
+	var out []speed.Server
+	for i, s := range list {
+		if ok[i] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ispServers looks for a test server inside your own ISP by searching for its
+// name, when none of the nearest servers is.
+func ispServers(have []speed.Server, isp, myASN string) []speed.Server {
+	for _, s := range have {
+		if s.Route == "isp" {
+			return nil
+		}
+	}
+	if isp == "" || myASN == "" {
+		return nil
+	}
+	// the full name first, then its first word ("Example Online Ltd" -> "Example");
+	// the network check below keeps only servers really inside your ISP
+	queries := []string{isp}
+	if f := strings.Fields(isp); len(f) > 1 && len(f[0]) >= 3 {
+		queries = append(queries, f[0])
+	}
+	var found []speed.Server
+	for _, q := range queries {
+		if l, err := speed.OoklaServers(q, 5, true); err == nil {
+			found = append(found, l...)
+		}
+	}
+	found = reachableServers(found)
+	classifyRoutes(found, myASN, lookupASN)
+	var out []speed.Server
+	for _, s := range found {
+		if s.Route == "isp" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// classifyRoutes marks in-country servers hosted inside your ISP ("isp") or by
+// another network in your country, reached over the local exchange ("exchange").
+// Servers are sorted so each route's first server is the one used.
+func classifyRoutes(list []speed.Server, myASN string, lookup func(string) geo.ASNInfo) {
+	for i := range list {
+		info := lookup(list[i].Host)
+		switch {
+		case info.ASN == "":
+		case myASN != "" && info.ASN == myASN:
+			list[i].Route, list[i].Note = "isp", "hosted by your ISP"
+		default:
+			list[i].Route, list[i].Note = "exchange", "hosted by "+nonEmpty(info.ShortName(), "AS"+info.ASN)
+		}
+	}
+}
+
+// cacheNote says who serves the cache test file: your ISP (a cache inside its
+// network) or the content company itself.
+func cacheNote(host, myASN string, lookup func(string) geo.ASNInfo) string {
+	info := lookup(host)
+	switch {
+	case info.ASN == "":
+		return ""
+	case myASN != "" && info.ASN == myASN:
+		return "served from a cache inside your ISP"
+	default:
+		return "served by " + nonEmpty(info.ShortName(), "AS"+info.ASN) + " (no cache inside your ISP was used)"
 	}
 }
 
