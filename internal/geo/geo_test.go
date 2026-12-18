@@ -74,3 +74,22 @@ func TestLiveLookup(t *testing.T) {
 	}
 	t.Logf("1.1.1.1 = %+v", a)
 }
+
+func TestPrefixSet(t *testing.T) {
+	p := NewPrefixSet([]string{"203.0.113.0/24", "198.51.100.0/25", "198.51.100.0/24", "2001:db8::/32", "junk", "10.0.0.0/8"})
+	if p.Len() != 4 {
+		t.Fatal("merged ranges:", p.Len())
+	}
+	for ip, want := range map[string]bool{
+		"203.0.113.0": true, "203.0.113.255": true, "203.0.114.0": false, "198.51.100.200": true, "198.51.101.1": false,
+		"2001:db8:1::5": true, "2001:db9::1": false, "10.200.1.1": true, "11.0.0.1": false, "::ffff:203.0.113.7": true,
+	} {
+		if got := p.Contains(net.ParseIP(ip)); got != want {
+			t.Errorf("%s: got %v", ip, got)
+		}
+	}
+	var empty *PrefixSet
+	if empty.Contains(net.ParseIP("1.1.1.1")) {
+		t.Error("nil set")
+	}
+}

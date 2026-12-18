@@ -10,6 +10,7 @@
   import Reports from './pages/Reports.svelte'
   import Network from './pages/Network.svelte'
   import WiFi from './pages/WiFi.svelte'
+  import Usage from './pages/Usage.svelte'
   import Firewall from './pages/Firewall.svelte'
   import Settings from './pages/Settings.svelte'
   import Setup from './pages/Setup.svelte'
@@ -30,6 +31,7 @@
     { path: '/reports', label: 'Reports', icon: '⎙' },
     { path: '/network', label: 'Network', icon: '⌂' },
     { path: '/wifi', label: 'Wi-Fi', icon: '≋' },
+    { path: '/usage', label: 'Data usage', icon: '◔' },
     { path: '/firewall', label: 'Firewall', icon: '⛨' },
     { path: '/settings', label: 'Settings', icon: '⚙' },
     { path: '/feedback', label: 'Send feedback', icon: '✉' },
@@ -153,6 +155,8 @@
         <Network />
       {:else if router.path === '/wifi'}
         <WiFi />
+      {:else if router.path === '/usage'}
+        <Usage />
       {:else if router.path === '/firewall'}
         <Firewall />
       {:else if router.path === '/settings'}

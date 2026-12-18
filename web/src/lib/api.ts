@@ -138,3 +138,19 @@ export interface Channel {
   botToken?: string; chatId?: string; url?: string; server?: string; topic?: string; token?: string
   smtpHost?: string; smtpPort?: number; username?: string; password?: string; from?: string; to?: string
 }
+
+// ---- Data usage per app (needs the helper) ----
+export type UsageClass = 'isp' | 'country' | 'intl' | 'lan' | 'unknown'
+export interface AppUsageItem { app: string; name: string; rx: number; tx: number; byClass: Partial<Record<UsageClass, number>> }
+export interface DayUsage { day: number; byClass: Partial<Record<UsageClass, number>> }
+export interface AppUsageView {
+  available: boolean
+  enabled: boolean
+  reason?: 'needs-helper' | 'helper-stopped' | 'helper-old'
+  since: number
+  apps: AppUsageItem[]
+  totals: Partial<Record<UsageClass, number>>
+  days: DayUsage[]
+  ranges?: string
+  lastAt?: number
+}

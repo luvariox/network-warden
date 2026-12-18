@@ -781,6 +781,7 @@ func (e *Engine) Handler(port int) http.Handler {
 	e.registerChangelogRoutes(api, post)
 	e.registerOutsideRoutes(post)
 	e.registerWiFiRoutes(api, post)
+	e.registerUsageRoutes(api)
 	return mux
 }
 
@@ -974,6 +975,7 @@ func privacyServices() []map[string]string {
 		{"name": "Cloudflare", "why": "Public IP and nearest data centre (cdn-cgi/trace), speed tests, DNS-over-HTTPS checks, latency probes", "sees": "Your public IP address"},
 		{"name": "Team Cymru", "why": "Looks up which network (ISP) an IP address belongs to, via DNS", "sees": "IP addresses of your ISP and of routers on traceroutes (not websites you visit)"},
 		{"name": "RIPEstat & RIPE Atlas", "why": "Finds your ISP's upstream networks and measurement servers in your country", "sees": "Your ISP's network number, your public IP"},
+		{"name": "RIPEstat address lists (can be turned off)", "why": "Data use per app: lists of your ISP's and your country's address ranges, downloaded once a day, so each destination is sorted on this PC", "sees": "Your ISP's network number and your country code. Never the addresses your apps connect to"},
 		{"name": "Speedtest.net server list", "why": "Finds ISP-hosted test servers in your country", "sees": "Your public IP"},
 		{"name": "Google, Quad9, OpenDNS…", "why": "DNS and latency checks", "sees": "Your public IP"},
 		{"name": "Discord, WhatsApp, Telegram and other apps you enable", "why": "App checks connect to their servers exactly like the apps do (no login, no data sent)", "sees": "Your public IP"},

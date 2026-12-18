@@ -206,6 +206,12 @@ func (s *server) handle(req Request) Response {
 	}
 	switch req.Cmd {
 	case "version":
+	case "net-usage":
+		u, n, err := netUsageDrain()
+		if err != nil {
+			return fail(err)
+		}
+		resp.Usage, resp.Events = u, n
 	case "list":
 		resp.Rules = s.st.Rules
 	case "close-tcp":
@@ -476,7 +482,7 @@ func (s *server) serve(l net.Listener) {
 			if json.Unmarshal(line, &req) != nil {
 				resp = Response{Error: "bad request"}
 			} else {
-				if req.Cmd != "version" && req.Cmd != "list" {
+				if req.Cmd != "version" && req.Cmd != "list" && req.Cmd != "net-usage" {
 					log.Printf("request: %s", req.Cmd)
 				}
 				resp = s.handle(req)
@@ -521,6 +527,7 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 			case svc.Stop, svc.Shutdown:
 				status <- svc.Status{State: svc.StopPending}
 				l.Close()
+				stopNetUsage()
 				log.Printf("helper stopping")
 				return false, 0
 			}

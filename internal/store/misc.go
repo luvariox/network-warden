@@ -224,3 +224,44 @@ func (s *Store) TopDNS(net string, since time.Time, limit int) ([]map[string]any
 func (s *Store) DeleteDevice(net, mac string) error {
 	return s.exec(`DELETE FROM devices WHERE net=? AND mac=?`, net, mac)
 }
+
+// AppUsageRow is the traffic of one program to one kind of destination on one day.
+type AppUsageRow struct {
+	Day   int64  `json:"day"` // unix ms of local midnight
+	App   string `json:"app"` // program path
+	Class string `json:"class"`
+	Rx    int64  `json:"rx"`
+	Tx    int64  `json:"tx"`
+}
+
+// AddAppUsage adds traffic for a program on the day containing t.
+func (s *Store) AddAppUsage(net, app, class string, t time.Time, rx, tx int64) error {
+	y, m, d := t.Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, t.Location()).UnixMilli()
+	return s.exec(`INSERT INTO app_usage(net, app, class, t, rx, tx) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(t, net, app, class) DO UPDATE SET rx=rx+excluded.rx, tx=tx+excluded.tx`, net, app, class, day, rx, tx)
+}
+
+// AppUsage lists per-day traffic since a time ("" net = every network).
+func (s *Store) AppUsage(net string, since time.Time) ([]AppUsageRow, error) {
+	q := `SELECT t, app, class, SUM(rx), SUM(tx) FROM app_usage WHERE t >= ?`
+	args := []any{since.UnixMilli()}
+	if net != "" {
+		q += ` AND net = ?`
+		args = append(args, net)
+	}
+	q += ` GROUP BY t, app, class ORDER BY t`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AppUsageRow
+	for rows.Next() {
+		var r AppUsageRow
+		if rows.Scan(&r.Day, &r.App, &r.Class, &r.Rx, &r.Tx) == nil {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}

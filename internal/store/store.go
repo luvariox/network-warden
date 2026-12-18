@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS dns_log(id INTEGER PRIMARY KEY, t INTEGER, net TEXT, 
 CREATE INDEX IF NOT EXISTS dns_log_t ON dns_log(t);
 CREATE TABLE IF NOT EXISTS conn_log(id INTEGER PRIMARY KEY, t INTEGER, app TEXT, remote TEXT, port INTEGER, proto TEXT, host TEXT, org TEXT, cc TEXT);
 CREATE INDEX IF NOT EXISTS conn_log_t ON conn_log(t);
+CREATE TABLE IF NOT EXISTS app_usage(net TEXT, app TEXT, class TEXT, t INTEGER, rx INTEGER, tx INTEGER, PRIMARY KEY(t, net, app, class)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, t INTEGER, channel TEXT, data TEXT, tries INTEGER DEFAULT 0, last_error TEXT);
 `
 
@@ -486,6 +487,7 @@ func (s *Store) Cleanup(minuteDays, hourDays, eventDays, dnsDays int) error {
 		{`DELETE FROM hops WHERE t < ?`, minuteDays, false},
 		{`DELETE FROM hours WHERE t < ?`, hourDays, false},
 		{`DELETE FROM device_usage WHERE t < ?`, hourDays, false},
+		{`DELETE FROM app_usage WHERE t < ?`, hourDays, false},
 		{`DELETE FROM events WHERE t < ?`, eventDays, true},
 		{`DELETE FROM traces WHERE t < ?`, eventDays, true},
 		{`DELETE FROM speedtests WHERE t < ?`, eventDays, true},

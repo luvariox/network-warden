@@ -267,7 +267,7 @@ func applyPreset(c *Config, id string) error {
 	}
 	ch := &c.Checks
 	ch.Adapter, ch.WiFi, ch.AutoGateway, ch.AutoISPHop, ch.AutoSysDNS, ch.SteamUpdate, ch.ThisPC = true, true, true, true, true, true, true
-	ch.CountryTargets = true
+	ch.CountryTargets, ch.AppUsage = true, true
 	ch.PublicIP = PeriodicCheck{true, 5}
 	ch.NAT = PeriodicCheck{true, 30}
 	ch.MTU = PeriodicCheck{true, 60}

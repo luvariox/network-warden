@@ -65,7 +65,8 @@ type ChecksCfg struct {
 	AutoISPHop     bool          `json:"autoIspHop"`
 	AutoSysDNS     bool          `json:"autoSystemDns"`
 	SteamUpdate    bool          `json:"steamUpdate"`
-	ThisPC         bool          `json:"thisPc"` // "is it this PC?" checks
+	ThisPC         bool          `json:"thisPc"`   // "is it this PC?" checks
+	AppUsage       bool          `json:"appUsage"` // data use per app (needs the helper)
 }
 
 // SpeedCfg configures speed tests.
@@ -117,6 +118,7 @@ var AlertCategories = []struct{ ID, Label string }{
 	{"regions", "International routes"}, {"apps", "Apps (Discord, WhatsApp…)"}, {"games", "Game servers"},
 	{"changes", "Network changes (IP, route, NAT)"}, {"devices", "Devices joining/leaving"},
 	{"firewall", "Firewall (new apps, blocks)"}, {"speed", "Speed test results"}, {"summary", "Weekly summary"},
+	{"usage", "Unusual data use by an app"},
 }
 
 // NetworkPrefs are the user's choices for one network (home, office…).
@@ -281,7 +283,7 @@ func defaultConfig() *Config {
 		Notify: NotifyCfg{
 			Enabled: true, OnRecovery: true,
 			Categories: map[string]bool{"outage": true, "local": true, "isp": true, "regions": true, "apps": true, "games": false,
-				"changes": true, "devices": true, "firewall": true, "speed": false, "summary": true},
+				"changes": true, "devices": true, "firewall": true, "speed": false, "summary": true, "usage": true},
 			QuietStart: "23:30", QuietEnd: "07:30", CooldownMin: 10,
 		},
 		Thresholds: Thresholds{

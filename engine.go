@@ -77,20 +77,23 @@ type Engine struct {
 	order   []string
 	adapter AdapterView
 	wifi    win.WiFiInfo
-	net     NetState
-	diag    Diagnosis
-	issues  map[string]*issueState
-	paused  bool
-	started time.Time
-	store   *store.Store
-	events  *store.EventLog
-	alerts  *alert.Dispatcher
-	speed   *SpeedManager
-	lan     lanState
-	sem     chan struct{}
-	cancel  context.CancelFunc
-	lastRun map[string]time.Time
-	running map[string]bool
+
+	appUsageErr string    // last error asking the helper for data use
+	appUsageAt  time.Time // last successful collection
+	net         NetState
+	diag        Diagnosis
+	issues      map[string]*issueState
+	paused      bool
+	started     time.Time
+	store       *store.Store
+	events      *store.EventLog
+	alerts      *alert.Dispatcher
+	speed       *SpeedManager
+	lan         lanState
+	sem         chan struct{}
+	cancel      context.CancelFunc
+	lastRun     map[string]time.Time
+	running     map[string]bool
 
 	apps       map[string]*AppState
 	statusPgs  map[string]probe.StatusPage
@@ -754,6 +757,8 @@ func (e *Engine) housekeeping() {
 		e.every("usage", true, time.Minute, time.Minute, e.saveUsage)
 		e.every("update", cfg.UpdateCheck, 24*time.Hour, 5*time.Minute, e.checkUpdate)
 		e.every("outside", cfg.OutsideChecks, time.Minute, 3*time.Minute, e.autoOutsideChecks)
+		e.every("appusage", c.AppUsage, 15*time.Second, 20*time.Second, e.pollAppUsage)
+		e.every("unusualuse", c.AppUsage, time.Hour, 15*time.Minute, e.checkUnusualUsage)
 		e.every("weekly", cfg.Notify.WeeklySum, time.Hour, 10*time.Minute, e.maybeWeeklySummary)
 		e.every("dailycsv", cfg.DailyCSV, time.Hour, 15*time.Minute, e.maybeDailyCSV)
 		e.lanTick(cfg)

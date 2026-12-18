@@ -249,6 +249,7 @@
     <Toggle bind:checked={c.checks.adapter} label="This PC's network adapter" hint="Cable unplugged, link speed, errors" />
     <Toggle bind:checked={c.checks.wifi} label="Wi-Fi signal, band and roaming" />
     <Toggle bind:checked={c.checks.thisPc} label="&quot;Is it this PC?&quot; checks" hint="VPNs, proxies, power saving on the network adapter, other apps hogging bandwidth" />
+    <Toggle bind:checked={c.checks.appUsage} label="Data use per app" hint="Counts how much each app downloads and uploads, and whether it goes to your ISP, your country or abroad. Needs the helper service. Downloads address lists for your ISP and country once a day (RIPEstat)." />
     {#each periodicChecks as pc}
       <Toggle bind:checked={c.checks[pc.key].enabled} label={pc.label} hint={pc.hint}>
         {#if c.checks[pc.key].enabled}

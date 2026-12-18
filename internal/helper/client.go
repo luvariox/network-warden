@@ -23,12 +23,12 @@ const (
 	PipeName    = `\\.\pipe\NetworkWardenHelper`
 	RuleGroup   = "Network Warden"
 	RulePrefix  = "Network Warden: "
-	Version     = "3" // bump whenever the helper changes, so the app offers an update
+	Version     = "4" // bump whenever the helper changes, so the app offers an update
 )
 
 // Request is one command sent to the helper.
 type Request struct {
-	Cmd        string   `json:"cmd"` // version | close-tcp | block-app | allow-app | remove-rule | list | strict-on | confirm | strict-off | restore
+	Cmd        string   `json:"cmd"` // version | close-tcp | block-app | allow-app | remove-rule | list | strict-on | confirm | strict-off | restore | net-usage
 	Path       string   `json:"path,omitempty"`
 	Minutes    int      `json:"minutes,omitempty"` // block duration; 0 = permanent
 	Rule       string   `json:"rule,omitempty"`
@@ -52,12 +52,14 @@ type Rule struct {
 
 // Response is the helper's answer.
 type Response struct {
-	OK            bool   `json:"ok"`
-	Error         string `json:"error,omitempty"`
-	Version       string `json:"version,omitempty"`
-	Rules         []Rule `json:"rules,omitempty"`
-	Strict        bool   `json:"strict"`
-	PendingRevert int64  `json:"pendingRevert,omitempty"` // unix ms when strict mode reverts unless confirmed
+	OK            bool         `json:"ok"`
+	Error         string       `json:"error,omitempty"`
+	Version       string       `json:"version,omitempty"`
+	Rules         []Rule       `json:"rules,omitempty"`
+	Strict        bool         `json:"strict"`
+	PendingRevert int64        `json:"pendingRevert,omitempty"` // unix ms when strict mode reverts unless confirmed
+	Usage         []UsageEntry `json:"usage,omitempty"`         // net-usage: bytes per program and remote address since the last call
+	Events        uint64       `json:"events,omitempty"`        // net-usage: network events counted
 }
 
 // Call sends one request to the helper.

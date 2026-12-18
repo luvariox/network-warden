@@ -35,6 +35,7 @@ export const staticEntries: SearchEntry[] = [
   { kind: 'page', title: 'Speed test', where: 'Page', path: '/speed', keywords: 'bandwidth mbps download upload bufferbloat' },
   { kind: 'page', title: 'Reports', where: 'Page', path: '/reports', keywords: 'isp complaint evidence export pdf print csv zip' },
   { kind: 'page', title: 'Network', where: 'Page', path: '/network', keywords: 'wifi router lan devices ip dns' },
+  { kind: 'page', title: 'Data usage', where: 'Page', path: '/usage', keywords: 'data usage per app bandwidth traffic download upload bdix isp cache international torrent which app' },
   { kind: 'page', title: 'Wi-Fi', where: 'Page', path: '/wifi', keywords: 'wifi wireless signal channel analyzer nearby networks congestion 2.4 5 ghz interference dbm' },
   { kind: 'page', title: 'Firewall', where: 'Page', path: '/firewall', keywords: 'block apps connections helper' },
   { kind: 'page', title: 'Settings', where: 'Page', path: '/settings', keywords: 'options preferences configure' },
@@ -71,6 +72,7 @@ export const staticEntries: SearchEntry[] = [
   e(chk, 'Wi-Fi signal, band and roaming', 'Wi-Fi signal', 'wireless rssi'),
   e(chk, 'This PC\'s network adapter', 'network adapter', 'cable ethernet link errors'),
   e(chk, '"Is it this PC?" checks', 'Is it this PC', 'vpn proxy power saving'),
+  e(chk, 'Data use per app', 'Data use per app', 'usage bandwidth per app traffic bdix'),
   // apps
   e(apps, 'Apps to check', '', 'discord whatsapp telegram zoom teams youtube netflix steam chatgpt'),
   // alerts
