@@ -169,7 +169,12 @@ func (e *Engine) State(withSpark bool) StateView {
 	sort.Slice(v.Apps, func(i, j int) bool { return order[v.Apps[i].ID] < order[v.Apps[j].ID] })
 	v.Events = e.events.Recent(60)
 	if u := e.store.GetMeta("update"); u != "" {
-		v.Update = json.RawMessage(u)
+		// saved by an earlier check, maybe by an older version of this app:
+		// only offer it if it's still newer than what's running now
+		var info UpdateInfo
+		if json.Unmarshal([]byte(u), &info) == nil && info.Available && NewerVersion(info.Latest, appVersion) {
+			v.Update = json.RawMessage(u)
+		}
 	}
 	v.WhatsNew = e.whatsNew()
 	v.DBSize = e.store.Size() >> 20

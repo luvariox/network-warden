@@ -92,7 +92,7 @@ func main() {
 	cfg, firstRun, migrated := loadOrMigrateConfig(cfgPath, base)
 	url := fmt.Sprintf("http://127.0.0.1:%d/", cfg.DashboardPort)
 
-	if !singleInstance(dataDir, base == filepath.Join(os.Getenv("LOCALAPPDATA"), "NetworkWarden")) {
+	if !singleInstance(dataDir, base == filepath.Join(os.Getenv("LOCALAPPDATA"), "NetworkWarden")) && !takeOver(base, cfg.DashboardPort, dataDir) {
 		win.OpenURL(url)
 		return
 	}
@@ -215,6 +215,7 @@ func main() {
 		})
 	}
 	tray.OnEndSession = func() { shutdown("Windows shut down or you signed out") }
+	tray.OnSwitch = func() { shutdown("Closed so a newer copy could take over") }
 	t.Run() // blocks until Quit
 	if pending.exe == "" {
 		shutdown("Quit from the tray")

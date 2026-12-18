@@ -134,6 +134,7 @@ type Tray struct {
 	menu           func() []MenuItem
 	onClick        func()
 	taskbarCreated uint32
+	switchMsg      uint32
 	menuItems      []MenuItem
 }
 
@@ -352,6 +353,12 @@ func (t *Tray) wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		pPostQuitMessage.Call(0)
 		return 0
 	}
+	if msg == t.switchMsg && msg != 0 {
+		if OnSwitch != nil {
+			OnSwitch() // must finish before returning: the new copy ends this process right after
+		}
+		return 1
+	}
 	if msg == t.taskbarCreated && msg != 0 {
 		t.add() // Explorer restarted: re-add the icon
 		return 0
@@ -362,6 +369,13 @@ func (t *Tray) wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 
 // OnEndSession runs synchronously when Windows shuts down or the user signs out.
 var OnEndSession func()
+
+// SwitchMessage is sent by a newer copy that is taking over; OnSwitch runs
+// synchronously (save and close) and the message returns 1.
+const SwitchMessage = "NetworkWarden-SwitchToNewerCopy"
+
+// OnSwitch runs when a newer copy takes over.
+var OnSwitch func()
 
 // Run blocks running the Win32 message loop. Must be called on the main (locked) thread.
 func (t *Tray) Run() {
@@ -379,6 +393,9 @@ func (t *Tray) Run() {
 	tc, _ := windows.UTF16PtrFromString("TaskbarCreated")
 	r, _, _ := pRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(tc)))
 	t.taskbarCreated = uint32(r)
+	sm, _ := windows.UTF16PtrFromString(SwitchMessage)
+	r, _, _ = pRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(sm)))
+	t.switchMsg = uint32(r)
 	t.add()
 	t.flushNotes()
 	var m msgT
