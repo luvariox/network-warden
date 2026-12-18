@@ -52,3 +52,22 @@ describe('qs', () => {
     expect(qs()).toBe('')
   })
 })
+
+import { search, staticEntries } from './search'
+describe('search', () => {
+  const titles = (q: string) => search(staticEntries, q).map((r) => r.title)
+  it('finds settings by name and by everyday words', () => {
+    expect(titles('quiet')[0]).toBe('Quiet hours')
+    expect(titles('discord')).toContain('Phone & other alerts')
+    expect(titles('autostart')[0]).toBe('Start with Windows')
+    expect(titles('grafana')[0]).toBe('Prometheus /metrics endpoint')
+  })
+  it('needs every word and ignores case', () => {
+    expect(titles('SPEED limit')).toContain('Data limit per speed test')
+    expect(titles('zzzz')).toEqual([])
+    expect(titles('   ')).toEqual([])
+  })
+  it('points every setting at a real place', () => {
+    for (const e of staticEntries) expect(e.path.startsWith('/')).toBe(true)
+  })
+})

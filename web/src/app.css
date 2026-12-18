@@ -148,3 +148,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) {
   .grid.two, .grid.three { grid-template-columns: 1fr; }
 }
+
+/* search result highlight */
+.search-flash { animation: search-flash 2.2s ease-out; border-radius: 8px; }
+@keyframes search-flash { 0%, 35% { box-shadow: 0 0 0 3px var(--accent); background-color: var(--accent-soft); } 100% { box-shadow: 0 0 0 3px transparent; } }

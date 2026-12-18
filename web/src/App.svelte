@@ -15,6 +15,7 @@
   import About from './pages/About.svelte'
   import Login from './pages/Login.svelte'
   import { levelClass, levelLabel } from './lib/format'
+  import SearchBox from './components/SearchBox.svelte'
 
   const nav = [
     { path: '/', label: 'Overview', icon: '◉' },
@@ -48,11 +49,23 @@
     }
   }
 
+  // app-wide search: Ctrl+K, or "/" when not typing in a field
+  let searching = $state(false)
+  function globalKey(e: KeyboardEvent) {
+    const typing = (e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')
+    if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
+      e.preventDefault()
+      searching = true
+    }
+  }
+
   $effect(() => {
     const lvl = s?.diag.level
     document.title = s ? (lvl && lvl !== 'ok' ? `(${levelLabel(lvl)}) ` : '') + 'Network Warden' : 'Network Warden'
   })
 </script>
+
+<svelte:window onkeydown={globalKey} />
 
 {#if live.needLogin}
   <Login />
@@ -65,6 +78,9 @@
         <img src="/favicon.svg" alt="" width="26" height="26" />
         <span>Network Warden</span>
       </a>
+      <button class="search-btn" onclick={() => (searching = true)} aria-label="Search (Ctrl+K)">
+        <span aria-hidden="true">⌕</span> Search <kbd>Ctrl K</kbd>
+      </button>
       <nav>
         {#each nav as n}
           <a href={n.path} class:active={router.path === n.path} onclick={(e) => link(e, n.path)}>
@@ -124,6 +140,16 @@
   </div>
 {/if}
 
+{#if searching}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="palette-bg" onclick={(e) => e.target === e.currentTarget && (searching = false)}>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Search">
+      <SearchBox autofocus onclose={() => (searching = false)} />
+      <small class="muted">↑ ↓ to choose · Enter to open · Esc to close</small>
+    </div>
+  </div>
+{/if}
+
 <div class="toasts" aria-live="polite">
   {#each toasts.list as t (t.id)}
     <div class="toast {t.kind}">{t.text}</div>
@@ -139,6 +165,12 @@
   nav a { color: var(--text); padding: 8px 10px; border-radius: 8px; display: flex; gap: 10px; align-items: center; }
   nav a:hover { background: var(--panel-2); text-decoration: none; }
   nav a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .search-btn { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; cursor: pointer; font: inherit; }
+  .search-btn:hover { color: var(--text); }
+  .search-btn kbd { margin-left: auto; font-size: 11px; opacity: 0.8; }
+  .palette-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 90; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .palette { width: min(560px, 92vw); display: flex; flex-direction: column; gap: 6px; }
+  .palette small { color: #fff; opacity: 0.85; text-align: center; }
   .icon { width: 18px; text-align: center; opacity: 0.8; }
   .foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
   .status { font-size: 13px; }

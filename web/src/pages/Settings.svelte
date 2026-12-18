@@ -5,6 +5,7 @@
   import Toggle from '../components/Toggle.svelte'
   import AlertChannels from '../components/AlertChannels.svelte'
   import PasswordBox from '../components/PasswordBox.svelte'
+  import SearchBox from '../components/SearchBox.svelte'
 
   const tabs = [
     { id: 'monitoring', label: 'Monitoring level' },
@@ -17,6 +18,11 @@
     { id: 'general', label: 'General' },
   ]
   let tab = $state(router.query.get('tab') || 'monitoring')
+  // follow the address, so search can switch tabs while this page is open
+  $effect(() => {
+    const t = router.query.get('tab')
+    if (t && t !== tab) tab = t
+  })
   function setTab(t: string) {
     tab = t
     router.go('/settings?tab=' + t, true)
@@ -119,6 +125,7 @@
 
 <div class="row between">
   <h1>Settings</h1>
+  <div class="settings-search"><SearchBox settingsOnly /></div>
 </div>
 
 <div class="tabs" role="tablist">
@@ -385,4 +392,5 @@
   .warn-text { color: var(--warn); }
   .floating { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--accent); padding: 10px 16px; border-radius: 12px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); z-index: 50; }
   td input[type='number'] { width: 80px; }
+  .settings-search { width: min(380px, 100%); }
 </style>
