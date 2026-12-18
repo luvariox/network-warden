@@ -2,7 +2,7 @@
 
 Newest version first. Each version lists what's **new**, what's **fixed** and what **changed**, in plain words. This file is also shown inside the app (sidebar → What's new) and used for the release notes on GitHub.
 
-## 2.0.0-beta.3 — not released yet
+## 2.0.0-beta.3 — December 18, 2026
 
 ### New
 - **Updates install themselves:** when a new version is out, press **Download and install** on the About page (or **Install it** on the Overview). Network Warden downloads it from its GitHub release, checks it against the release's checksum, and restarts into it. Your settings and history stay. If the new version doesn't start, the previous one is put back and you're told. Nothing is downloaded until you press the button. (Updating from beta 2 to this version still has to be done by hand, once.)
