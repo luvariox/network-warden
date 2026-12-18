@@ -145,7 +145,7 @@ func (e *Engine) scheduledTraces() {
 	}
 }
 
-func (e *Engine) anomalyTrace(groupID, why string) {
+func (e *Engine) anomalyTrace(groupID, why string, eventID int64) {
 	if !e.Config().Checks.TraceOnIssue {
 		return
 	}
@@ -154,6 +154,7 @@ func (e *Engine) anomalyTrace(groupID, why string) {
 		return
 	}
 	if r := e.traceTarget(id, "during issue: "+why); r != nil {
+		r.ForEvent = eventID
 		data, _ := json.Marshal(r)
 		e.addEvent(store.Event{Level: "info", Kind: "trace", Key: id, Layer: "region", Title: "Traceroute to " + r.TargetName + " during the issue",
 			Detail: r.Summary + "\nPath: " + strings.Join(r.ASPath, " → "), Data: data})

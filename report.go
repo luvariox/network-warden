@@ -321,6 +321,15 @@ var reportTmpl = template.Must(template.New("r").Funcs(template.FuncMap{
 	},
 	"dur":   func(ms int64) string { return humanDur(time.Duration(ms) * time.Millisecond) },
 	"lines": func(s string) []string { return strings.Split(s, "\n") },
+	"st": func(s string) string {
+		switch statusRank(s) {
+		case 0:
+			return "bad"
+		case 1:
+			return "warn"
+		}
+		return "ok"
+	},
 	"verdictText": func(v string) string {
 		return map[string]string{"met": "✓ Met", "short": "✗ Below promise", "fail": "✗ Below guaranteed minimum"}[v]
 	},
@@ -328,6 +337,7 @@ var reportTmpl = template.Must(template.New("r").Funcs(template.FuncMap{
 }).Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Network report {{date .S.From}} – {{date .S.To}}</title>
 <style>
 body{font:14px/1.5 system-ui,Segoe UI,sans-serif;color:#1a1d24;max-width:1000px;margin:24px auto;padding:0 16px}
+details.tech{margin:6px 0 2px}details.tech summary{cursor:pointer;color:#333;font-size:12.5px}table.inner{font-size:12px;margin-top:4px}table.inner td,table.inner th{padding:2px 6px}
 h1{font-size:22px;margin:0}h2{font-size:17px;margin:28px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px}
 .meta{color:#555}.grade{display:inline-block;font-size:34px;font-weight:700;width:56px;height:56px;line-height:56px;text-align:center;border-radius:12px;background:#eef3ff;margin-right:14px;vertical-align:middle}
 table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid #eee;padding:5px 6px;text-align:left;vertical-align:top}
@@ -377,7 +387,11 @@ Generated {{.Now}} by Network Warden {{.Version}}. Times are local ({{.TZ}}).</p
 {{end}}
 <h2>Events ({{len .Events}})</h2>
 {{if .Events}}<table><tr><th>Time</th><th>Type</th><th>What happened</th><th>Duration</th></tr>
-{{range .Events}}<tr><td>{{time .T}}</td><td class="{{.Level}}">{{lvl .Level}}</td><td><b>{{.Title}}</b>{{if .Detail}}<br>{{range lines .Detail}}{{.}}<br>{{end}}{{end}}{{range .Notes}}<span class="note">📝 {{.Text}}</span>{{end}}</td><td>{{if .DurMs}}{{dur .DurMs}}{{end}}</td></tr>
+{{range .Events}}<tr><td>{{time .T}}</td><td class="{{.Level}}">{{lvl .Level}}</td><td><b>{{.Title}}</b>{{if .Detail}}<br>{{range lines .Detail}}{{.}}<br>{{end}}{{end}}{{range .Notes}}<span class="note">📝 {{.Text}}</span>{{end}}
+{{if .Ev}}<details open class="tech"><summary>Technical details: servers tested when it started</summary><table class="inner"><tr><th>Server</th><th>Address</th><th>Protocol / port</th><th>Result</th><th>Lost</th><th>Reply time</th></tr>
+{{range .Ev.Servers}}<tr><td>{{.Name}}</td><td>{{if .IP}}{{.IP}}{{else}}not resolved{{end}}{{if .Host}}<br><small>{{.Host}}</small>{{end}}</td><td>{{.Proto}}{{if .Port}} {{.Port}}{{end}}</td><td class="{{st .Status}}">{{.Status}}{{if .Detail}}<br><small>{{.Detail}}</small>{{end}}</td><td>{{printf "%.0f" .Loss}}%</td><td>{{if .Ms}}{{printf "%.0f" .Ms}} ms{{if .NormalMs}}<br><small>normally {{printf "%.0f" .NormalMs}} ms</small>{{end}}{{else}}–{{end}}</td></tr>{{end}}</table></details>{{end}}
+{{range .Routes}}<details open class="tech"><summary>Route to {{.TargetName}} at {{time .At}}: {{.Summary}}</summary><table class="inner"><tr><th>Hop</th><th>Address</th><th>Network</th><th>Loss</th><th>Avg</th><th>Worst</th></tr>
+{{range .Hops}}<tr><td>{{.TTL}}</td><td>{{if .IP}}{{.IP}}{{else}}*{{end}}{{if .Host}}<br><small>{{.Host}}</small>{{end}}</td><td>{{if .ASN}}AS{{.ASN}} {{.ASName}}{{end}}</td><td>{{printf "%.0f" .Loss}}%</td><td>{{printf "%.1f" .Avg}} ms</td><td>{{printf "%.1f" .Worst}} ms</td></tr>{{end}}</table></details>{{end}}</td><td>{{if .DurMs}}{{dur .DurMs}}{{end}}</td></tr>
 {{end}}</table>{{else}}<p>No events in this period.</p>{{end}}
 {{if .Traces}}<h2>Traceroutes captured during problems</h2>
 {{range .Traces}}<p><b>{{.TargetName}}</b> — {{time .At}} ({{.Reason}})<br>{{.Summary}}</p>
@@ -389,6 +403,13 @@ Generated {{.Now}} by Network Warden {{.Version}}. Times are local ({{.TZ}}).</p
 <h2>How this was measured</h2>
 <p>Network Warden runs on this PC and measures continuously: the router, the ISP's own network, servers inside the country, international gateways, the nearest internet edges (Cloudflare, Google), DNS, and regions abroad. A problem is only reported when it lasts at least {{.Persist}} seconds and affects most servers of a layer, so a single slow server is not blamed on the ISP. Speed tests are paused from the measurement history so they don't count as problems.</p>
 </body></html>`))
+
+// reportEvent is an event row with its technical details and linked routes.
+type reportEvent struct {
+	store.Event
+	Ev     *Evidence
+	Routes []trace.Result
+}
 
 // reportConn is the "Your connection" section: what an ISP needs to find
 // this line in their records.
@@ -463,7 +484,14 @@ func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
 	}
 	// oldest first reads better in a report
 	sort.Slice(evs, func(i, j int) bool { return evs[i].T < evs[j].T })
+	// traceroutes: shown under the problem they were captured for, others in their own section
 	var traces []trace.Result
+	routes := map[int64][]trace.Result{}
+	problems := map[int64]bool{}
+	for _, ev := range evs {
+		problems[ev.ID] = ev.Kind == "issue" || ev.Kind == "outage" || ev.Kind == "app"
+	}
+	var rows []reportEvent
 	for _, ev := range evs {
 		if ev.Kind == "trace" && len(ev.Data) > 0 {
 			var r trace.Result
@@ -475,7 +503,26 @@ func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
 						}
 					}
 				}
+				if r.ForEvent != 0 && problems[r.ForEvent] {
+					routes[r.ForEvent] = append(routes[r.ForEvent], r)
+					continue // shown under its problem
+				}
 				traces = append(traces, r)
+			}
+		}
+		rows = append(rows, reportEvent{Event: ev})
+	}
+	for i := range rows {
+		rows[i].Routes = routes[rows[i].ID]
+		if problems[rows[i].ID] && len(rows[i].Data) > 0 {
+			var x Evidence
+			if json.Unmarshal(rows[i].Data, &x) == nil && len(x.Servers) > 0 {
+				for j := range x.Servers {
+					x.Servers[j].IP = redact(x.Servers[j].IP, o.Privacy)
+					x.Servers[j].Host = redact(x.Servers[j].Host, o.Privacy)
+					x.Servers[j].Detail = redact(x.Servers[j].Detail, o.Privacy)
+				}
+				rows[i].Ev = &x
 			}
 		}
 	}
@@ -497,7 +544,7 @@ func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
 	}
 	zone, _ := time.Now().Zone()
 	return reportTmpl.Execute(w, map[string]any{
-		"S": s, "O": o, "C": e.reportConnection(o, names), "P": e.planCheck(o, s), "Events": evs, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
+		"S": s, "O": o, "C": e.reportConnection(o, names), "P": e.planCheck(o, s), "Events": rows, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
 		"Now": time.Now().Format("Jan 2, 2006 15:04"), "Version": appVersion, "TZ": zone, "Persist": e.Config().Thresholds.PersistSec,
 	})
 }
@@ -524,7 +571,7 @@ func (e *Engine) WriteEvidence(w io.Writer, o ReportOptions) error {
 		{"report.html", func(w io.Writer) error { return e.WriteReport(w, o) }},
 		{"events.csv", func(w io.Writer) error {
 			var buf bytes.Buffer
-			err := e.store.ExportEvents(&buf, store.EventFilter{From: o.From, To: o.To, DayFrom: o.DayFrom, DayTo: o.DayTo, ProblemsOnly: o.ProblemsOnly, Network: o.Network}, names)
+			err := e.store.ExportEvents(&buf, store.EventFilter{From: o.From, To: o.To, DayFrom: o.DayFrom, DayTo: o.DayTo, ProblemsOnly: o.ProblemsOnly, Network: o.Network}, names, eventTechnical)
 			_, werr := io.WriteString(w, redact(buf.String(), o.Privacy))
 			if err != nil {
 				return err

@@ -133,6 +133,28 @@
           {#if open === e.id || e.notes?.length}
             <div class="body">
               {#if open === e.id && e.detail}<p>{e.detail}</p>{/if}
+              {#if open === e.id && e.data?.servers?.length}
+                <details open>
+                  <summary>Servers tested when it started</summary>
+                  <div class="scroll">
+                    <table class="tech">
+                      <thead><tr><th>Server</th><th>Address</th><th>Protocol / port</th><th>Result</th><th>Lost</th><th>Reply time</th></tr></thead>
+                      <tbody>
+                        {#each e.data.servers as sv}
+                          <tr>
+                            <td>{sv.name}</td>
+                            <td class="mono">{sv.ip || 'not resolved'}{#if sv.host}<br /><small class="muted">{sv.host}</small>{/if}</td>
+                            <td>{sv.proto}{sv.port ? ' ' + sv.port : ''}</td>
+                            <td>{sv.status}{#if sv.detail}<br /><small class="muted">{sv.detail}</small>{/if}</td>
+                            <td>{Math.round(sv.loss)}%</td>
+                            <td>{sv.ms ? Math.round(sv.ms) + ' ms' : '–'}{#if sv.normalMs}<br /><small class="muted">normally {Math.round(sv.normalMs)} ms</small>{/if}</td>
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              {/if}
               {#if open === e.id && e.data?.hops}
                 <details><summary>Route at that moment</summary><TraceView trace={e.data as TraceResult} /></details>
               {/if}
@@ -155,6 +177,8 @@
 
 <style>
   .small-label { font-size: 12.5px; gap: 4px; }
+  .tech { font-size: 12.5px; margin-top: 4px; }
+  .scroll { overflow-x: auto; }
   .day { margin: 18px 0 8px; }
   .timeline { padding: 4px 0; }
   .ev { border-bottom: 1px solid var(--line); }

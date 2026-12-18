@@ -530,7 +530,8 @@ func (e *Engine) evaluate() {
 			if f.role == "outage" {
 				kind = "outage"
 			}
-			ev := e.addEvent(store.Event{Level: lvl, Kind: kind, Key: f.key, Layer: layerFor(f.role), Title: f.title, Detail: f.detail})
+			evid := e.layerEvidence(f.group, f.role == "outage")
+			ev := e.addEvent(store.Event{Level: lvl, Kind: kind, Key: f.key, Layer: layerFor(f.role), Title: f.title, Detail: f.detail, Data: evid.data()})
 			e.mu.Lock()
 			f.is.eventID = ev.ID
 			e.mu.Unlock()
@@ -541,7 +542,7 @@ func (e *Engine) evaluate() {
 				e.boost(f.title)
 			}
 			if f.group != "" && (f.role == "region" || f.role == "edge" || f.role == "isp" || f.role == "upstream" || f.role == "game" || f.role == "cloud") {
-				go e.anomalyTrace(f.group, f.title)
+				go e.anomalyTrace(f.group, f.title, ev.ID)
 			}
 		} else {
 			kind, title := "recovered", "Recovered: "+f.title

@@ -7,6 +7,7 @@ package main
 // suggestion: "ISP · Wi-Fi name" (or "ISP · router" on cable/without location access).
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"strings"
@@ -77,16 +78,21 @@ func NetworkKey(asn, gwMAC string) string {
 	return a + "/" + m
 }
 
-// NetworkDisplayName makes "AmberIT · HomeWiFi" style names.
-func NetworkDisplayName(isp, ssid, gwMAC, vendor string) string {
+// NetworkDisplayName makes "AmberIT · HomeWiFi" style names. Without a Wi-Fi
+// name or router brand it's just the ISP, unless another network uses the same
+// ISP (sameISP), when the router's hardware ID tells them apart.
+func NetworkDisplayName(isp, ssid, gwMAC, router string, sameISP bool) string {
 	if isp == "" {
 		isp = "Unknown ISP"
 	}
 	second := ssid
+	if second == "" && router == "" && !sameISP {
+		return isp
+	}
 	if second == "" {
 		switch {
-		case vendor != "":
-			second = vendor + " router"
+		case router != "":
+			second = router
 		case gwMAC != "":
 			second = "router " + strings.ToUpper(strings.ReplaceAll(gwMAC, ":", "")[max(0, len(strings.ReplaceAll(gwMAC, ":", ""))-4):])
 		default:
@@ -132,6 +138,7 @@ func (e *Engine) updateIdentity() {
 	e.mu.RLock()
 	gw := e.adapter.Gateway
 	prevMAC := e.net.GatewayMAC
+	ispNow, asnNow := e.net.ISP, e.net.ASN
 	e.mu.RUnlock()
 	mac := prevMAC
 	if gw != "" {
@@ -141,14 +148,15 @@ func (e *Engine) updateIdentity() {
 	} else {
 		mac = ""
 	}
+	sameISP := e.otherNetworkWithISP(ispNow, NetworkKey(asnNow, mac))
+	router := e.routerName(mac, gw)
 	e.mu.Lock()
 	prev := e.net
 	e.net.GatewayMAC = mac
 	e.net.SSID = e.wifi.SSID
 	key := NetworkKey(e.net.ASN, mac)
 	isp := e.net.ISP
-	vendor := vendorFor(mac)
-	e.net.AutoName = NetworkDisplayName(isp, e.net.SSID, mac, vendor)
+	e.net.AutoName = NetworkDisplayName(isp, e.net.SSID, mac, router, sameISP)
 	prefs := e.cfg.netPrefs(key)
 	e.net.Name = e.net.AutoName
 	if prefs.Name != "" {
@@ -230,6 +238,57 @@ func (e *Engine) checkPublicIP() {
 func vendorFor(mac string) string {
 	if v := ouiLookup(mac); v != "" {
 		return v
+	}
+	return ""
+}
+
+// otherNetworkWithISP reports whether a different saved network has this ISP.
+func (e *Engine) otherNetworkWithISP(isp, key string) bool {
+	if isp == "" {
+		return false
+	}
+	nets, err := e.store.Networks()
+	if err != nil {
+		return false
+	}
+	for k, raw := range nets {
+		if k == key {
+			continue
+		}
+		var p NetworkProfile
+		if json.Unmarshal(raw, &p) == nil && strings.EqualFold(p.ISP, isp) {
+			return true
+		}
+	}
+	return false
+}
+
+// routerName is the router's own name ("TP-Link Archer C6"), asked from the
+// router once (in the background) and remembered; or its brand from the
+// optional device-maker list; or "" while unknown.
+func (e *Engine) routerName(mac, gw string) string {
+	if mac == "" {
+		return ""
+	}
+	if v, ok := cachedRouterModel(mac); ok {
+		if v != "" {
+			return v
+		}
+	} else if v := e.store.GetMeta("router:" + strings.ToLower(mac)); v != "" {
+		rememberRouterModel(mac, v)
+		return v
+	} else if gw != "" {
+		rememberRouterModel(mac, "") // one lookup at a time
+		go func() {
+			if name := routerModel(gw); name != "" {
+				rememberRouterModel(mac, name)
+				e.store.SetMeta("router:"+strings.ToLower(mac), name)
+				e.updateIdentity()
+			}
+		}()
+	}
+	if v := vendorFor(mac); v != "" {
+		return v + " router"
 	}
 	return ""
 }

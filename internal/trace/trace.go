@@ -42,6 +42,7 @@ type Result struct {
 	ASPath     []string `json:"asPath"`
 	Summary    string   `json:"summary"`
 	DurationMs int64    `json:"durationMs"`
+	ForEvent   int64    `json:"forEvent,omitempty"` // the problem event it was captured for
 }
 
 // Run traces the path to dst.

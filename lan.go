@@ -97,7 +97,7 @@ func (e *Engine) lanTick(cfg *Config) {
 	e.every("lanscan", on, 5*time.Minute, 15*time.Second, e.lanScan)
 	e.every("lanarp", on, time.Minute, 45*time.Second, func() { e.lanMerge(nil) })
 	e.every("router", on && p.RouterAccess && p.Router.Address != "", 2*time.Minute, 20*time.Second, e.routerPoll)
-	e.every("oui", on, 24*time.Hour, 5*time.Second, e.refreshOUI)
+	e.every("oui", on || cfg.Checks.RouterBrand, 24*time.Hour, 5*time.Second, e.refreshOUI)
 	e.syncSyslog(on && p.RouterAccess && p.Router.Syslog)
 }
 

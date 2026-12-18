@@ -69,14 +69,15 @@ func (s *Store) ExportMeasurements(w io.Writer, o ExportOptions) error {
 func f2(v float32) string { return fmt.Sprintf("%.2f", v) }
 
 // ExportEvents writes events as CSV.
-func (s *Store) ExportEvents(w io.Writer, f EventFilter, netNames map[string]string) error {
+// technical, when set, adds a "technical details" column (servers, addresses).
+func (s *Store) ExportEvents(w io.Writer, f EventFilter, netNames map[string]string, technical func(Event) string) error {
 	f.WithNotes = true
 	evs, err := s.Events(f)
 	if err != nil {
 		return err
 	}
 	cw := csv.NewWriter(w)
-	cw.Write([]string{"time", "level", "kind", "layer", "network", "title", "details", "duration", "notes"})
+	cw.Write([]string{"time", "level", "kind", "layer", "network", "title", "details", "duration", "notes", "technical details"})
 	for i := len(evs) - 1; i >= 0; i-- {
 		e := evs[i]
 		net := e.Network
@@ -87,12 +88,16 @@ func (s *Store) ExportEvents(w io.Writer, f EventFilter, netNames map[string]str
 		if e.DurMs > 0 {
 			dur = (time.Duration(e.DurMs) * time.Millisecond).Round(time.Second).String()
 		}
+		tech := ""
+		if technical != nil {
+			tech = technical(e)
+		}
 		var notes []string
 		for _, n := range e.Notes {
 			notes = append(notes, n.Text)
 		}
 		cw.Write([]string{time.UnixMilli(e.T).Format("2006-01-02 15:04:05"), e.Level, e.Kind, e.Layer, CSVSafe(net),
-			CSVSafe(e.Title), CSVSafe(e.Detail), dur, CSVSafe(strings.Join(notes, " | "))})
+			CSVSafe(e.Title), CSVSafe(e.Detail), dur, CSVSafe(strings.Join(notes, " | ")), CSVSafe(tech)})
 	}
 	cw.Flush()
 	return cw.Error()

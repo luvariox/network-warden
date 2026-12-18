@@ -7,6 +7,9 @@ Newest version first. Each version lists what's **new**, what's **fixed** and wh
 ### New
 - **Switch to a newer copy:** if you start a newer Network Warden while an older one is running (for example after downloading it by hand), it asks whether to switch. The old copy saves everything and closes, and the new one takes over. Before, the old copy's dashboard just opened.
 
+- **Technical details for your ISP:** every problem now records the servers that were tested when it started: name, IP address, protocol and port, how many tries were lost, and the reply time compared with normal. A traceroute is captured too, now also for app problems (like Discord voice). Reports show both under each problem, and the Excel/CSV export has a "technical details" column. Problems from before this version don't have them.
+- **Your router's name:** networks are named after your ISP and your router's brand, e.g. "Dot Internet · Cudy router", asked from the router itself where it supports it (UPnP) or taken from the public list of device makers. This can be turned off in Settings. When the brand isn't known, the name is just your ISP, as in version 1.
+
 ### Fixed
 - After updating, the Overview could still say an *older* version "is available" (left over from a check made before the update).
 

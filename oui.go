@@ -100,6 +100,13 @@ func parseManuf(r io.Reader) []byte {
 // shortMaker trims legal suffixes: "TP-LINK TECHNOLOGIES CO.,LTD." -> "TP-LINK TECHNOLOGIES".
 func shortMaker(s string) string {
 	s = strings.TrimSpace(s)
+	// "Shenzhen Cudy Technology" -> "Cudy": many makers carry their city in the name
+	for _, city := range []string{"Shenzhen", "Guangzhou", "Hangzhou", "Beijing", "Shanghai", "Zhejiang", "Dongguan", "Xiamen", "Suzhou", "Wuhan", "Chengdu", "Nanjing", "Fujian", "Jiangsu", "Guangdong", "Zhuhai", "Ningbo", "Qingdao", "Tianjin", "Chongqing"} {
+		if len(s) > len(city)+3 && strings.EqualFold(s[:len(city)+1], city+" ") {
+			s = strings.TrimSpace(s[len(city)+1:])
+			break
+		}
+	}
 	for {
 		l := strings.ToLower(s)
 		trimmed := false
@@ -125,6 +132,7 @@ func (e *Engine) refreshOUI() {
 	if st, err := os.Stat(path); err == nil && time.Since(st.ModTime()) < 30*24*time.Hour {
 		if !loaded {
 			loadOUI(e.dataDir)
+			go e.updateIdentity() // the router's brand can now be named
 		}
 		return
 	}
@@ -151,6 +159,7 @@ func (e *Engine) refreshOUI() {
 	if os.WriteFile(tmp, compact, 0o644) == nil && os.Rename(tmp, path) == nil {
 		loadOUI(e.dataDir)
 		e.relabelDevices()
+		go e.updateIdentity()
 	}
 }
 

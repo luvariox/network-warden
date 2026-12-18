@@ -663,7 +663,7 @@ func (e *Engine) Handler(port int) http.Handler {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="events-`+time.Now().Format("2006-01-02")+`.csv"`)
 		w.Write([]byte{0xEF, 0xBB, 0xBF})
-		e.store.ExportEvents(w, eventFilter(r), e.networkNames())
+		e.store.ExportEvents(w, eventFilter(r), e.networkNames(), eventTechnical)
 	})
 
 	// networks
@@ -990,7 +990,7 @@ func privacyServices() []map[string]string {
 		{"name": "Google, Quad9, OpenDNS…", "why": "DNS and latency checks", "sees": "Your public IP"},
 		{"name": "Discord, WhatsApp, Telegram and other apps you enable", "why": "App checks connect to their servers exactly like the apps do (no login, no data sent)", "sees": "Your public IP"},
 		{"name": "Valve (Steam)", "why": "Daily list of game relay servers", "sees": "Your public IP"},
-		{"name": "Wireshark.org (only with network watch on)", "why": "Monthly download of the public list of device makers (MAC prefixes)", "sees": "Your public IP"},
+		{"name": "Wireshark.org (can be turned off)", "why": "Monthly download of the public list of device makers (MAC prefixes), to name your router's brand and, with network watch on, your devices. Nothing about your devices is sent", "sees": "Your public IP"},
 		{"name": "Globalping (can be turned off)", "why": "When a server keeps failing, asks test points in your country and abroad to try it too, to tell whether it's your network or the server. A few times a day at most, or when you press Check from outside", "sees": "Only that server's name or address, and your public IP"},
 		{"name": "GitHub", "why": "Checks once a day whether a newer version exists (can be turned off), and downloads it only when you press Download and install", "sees": "Your public IP"},
 		{"name": "M-Lab (only if you allow it)", "why": "Optional speed test; M-Lab publishes the results including your IP address as open data", "sees": "Your public IP — published"},

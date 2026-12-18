@@ -182,10 +182,18 @@ func TestNetworkIdentity(t *testing.T) {
 	if k := NetworkKey("24342", "AA:BB:CC:DD:EE:FF"); k != "AS24342/aabbccddeeff" {
 		t.Fatal(k)
 	}
-	if n := NetworkDisplayName("AmberIT Limited", "HomeWiFi", "AA:BB", ""); n != "AmberIT Limited · HomeWiFi" {
+	if n := NetworkDisplayName("AmberIT Limited", "HomeWiFi", "AA:BB", "", false); n != "AmberIT Limited · HomeWiFi" {
 		t.Fatal(n)
 	}
-	if n := NetworkDisplayName("AmberIT Limited", "", "AA:BB:CC:DD:EE:FF", ""); n != "AmberIT Limited · router EEFF" {
+	// Ethernet, unknown router brand, only network with this ISP: just the ISP (as in v1)
+	if n := NetworkDisplayName("AmberIT Limited", "", "AA:BB:CC:DD:EE:FF", "", false); n != "AmberIT Limited" {
+		t.Fatal(n)
+	}
+	// another network with the same ISP: the router tells them apart
+	if n := NetworkDisplayName("AmberIT Limited", "", "AA:BB:CC:DD:EE:FF", "", true); n != "AmberIT Limited · router EEFF" {
+		t.Fatal(n)
+	}
+	if n := NetworkDisplayName("AmberIT Limited", "", "AA:BB:CC:DD:EE:FF", "TP-Link Archer C6", false); n != "AmberIT Limited · TP-Link Archer C6" {
 		t.Fatal(n)
 	}
 	// same ISP, different router = different network (office vs home)

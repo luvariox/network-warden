@@ -65,8 +65,9 @@ type ChecksCfg struct {
 	AutoISPHop     bool          `json:"autoIspHop"`
 	AutoSysDNS     bool          `json:"autoSystemDns"`
 	SteamUpdate    bool          `json:"steamUpdate"`
-	ThisPC         bool          `json:"thisPc"`   // "is it this PC?" checks
-	AppUsage       bool          `json:"appUsage"` // data use per app (needs the helper)
+	ThisPC         bool          `json:"thisPc"`      // "is it this PC?" checks
+	AppUsage       bool          `json:"appUsage"`    // data use per app (needs the helper)
+	RouterBrand    bool          `json:"routerBrand"` // name networks after the router's brand (downloads the device-maker list)
 }
 
 // SpeedCfg configures speed tests.

@@ -178,7 +178,11 @@ func (e *Engine) runAppChecks() {
 			if status == "blocked" {
 				lvl = "bad"
 			}
-			e.addEvent(store.Event{Level: lvl, Kind: "app", Key: "app:" + r.app.ID, Layer: "app", Title: head, Detail: detail})
+			evid := appEvidence(r.app.Checks, r.res)
+			ev := e.addEvent(store.Event{Level: lvl, Kind: "app", Key: "app:" + r.app.ID, Layer: "app", Title: head, Detail: detail, Data: evid.data()})
+			if ip, name := evid.firstFailedIP(); ip != nil {
+				go e.traceForEvent(ev.ID, "app:"+r.app.ID, ip, r.app.Name+" — "+name, head)
+			}
 			e.maybeNotify("app:"+r.app.ID, "apps", head, detail, lvl)
 			if status != "outage" {
 				e.boost(head)
