@@ -11,11 +11,11 @@ Network Warden is a small Windows app that sits in the system tray and checks yo
 
 > **Beta.** Version 2 is a complete rewrite of NetPulse. Please report problems on the [issues page](https://github.com/luvariox/network-warden/issues).
 >
-> **[⬇ Download Network Warden 2.0.0 beta 3 (NetworkWarden.exe)](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.3/NetworkWarden.exe)** · [release notes and checksum](https://github.com/luvariox/network-warden/releases/tag/v2.0.0-beta.3) · unsigned, see step 2 below
+> **[⬇ Download Network Warden 2.0.0 beta 4 (NetworkWarden.exe)](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.4/NetworkWarden.exe)** · [release notes and checksum](https://github.com/luvariox/network-warden/releases/tag/v2.0.0-beta.4) · unsigned, see step 2 below
 
 ## Getting started
 
-1. Download [`NetworkWarden.exe`](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.3/NetworkWarden.exe) (beta 3). Newer versions, when there are any, are on the [releases page](https://github.com/luvariox/network-warden/releases).
+1. Download [`NetworkWarden.exe`](https://github.com/luvariox/network-warden/releases/download/v2.0.0-beta.4/NetworkWarden.exe) (beta 4). Newer versions, when there are any, are on the [releases page](https://github.com/luvariox/network-warden/releases).
 2. Run it. The beta isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info → Run anyway**. You can check the file against `SHA256SUMS.txt` in the release.
 3. A short setup wizard opens in your browser (about a minute). After that, click the tray icon any time to open the dashboard.
 
@@ -34,7 +34,7 @@ Tray colours: **green** all good · **amber** degraded · **red** bad / outage �
 | **Networks kept apart** | Home, office and phone hotspot are told apart by ISP + router, each with its own history, normal values and settings. |
 | **History** | Latency bands (SmokePing-style), packet loss, an hour-by-weekday heatmap of when problems happen, and "this week vs last week". |
 | **Speed test** | Several providers and in-country servers, in-country vs international, single vs multi-connection, latency under load (bufferbloat grade and RPM), loss under load and stability. Shows the data it will use before starting; optional monthly limit; skips metered connections. |
-| **Reports** | Printable report for your ISP with uptime, outages, the evening vs daytime comparison and an A–F grade; pick a date range, a daily time window, problems only, privacy mode. Evidence pack (ZIP) with raw data and traceroutes. CSV/Excel export. Add notes to events ("ISP technician came"). |
+| **Reports** | Printable report for your ISP with uptime, outages, the evening vs daytime comparison and an A–F grade; pick a date range, a daily time window, problems only, privacy mode. Each problem lists the servers tested (address, protocol and port, loss, reply time vs normal) and the route at that moment. Evidence pack (ZIP) with raw data and traceroutes. CSV/Excel export. Add notes to events ("ISP technician came"). |
 | **Alerts** | Windows notifications plus Telegram, Discord, ntfy, email or a webhook, per topic. Alerts during an outage are queued and sent when the internet is back. Quiet hours. Weekly summary. |
 | **Route health** | Continuous per-hop tracking and traceroutes captured at the moment a problem starts. |
 | **Is it me or the server?** | When a server keeps failing, public test points in your country and abroad (Globalping) check it too: "down for everyone", "fails from your country only" or "works for others". |

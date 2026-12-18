@@ -2,7 +2,7 @@
 
 Newest version first. Each version lists what's **new**, what's **fixed** and what **changed**, in plain words. This file is also shown inside the app (sidebar → What's new) and used for the release notes on GitHub.
 
-## 2.0.0-beta.4 — not released yet
+## 2.0.0-beta.4 — December 18, 2026
 
 ### New
 - **Switch to a newer copy:** if you start a newer Network Warden while an older one is running (for example after downloading it by hand), it asks whether to switch. The old copy saves everything and closes, and the new one takes over. Before, the old copy's dashboard just opened.
