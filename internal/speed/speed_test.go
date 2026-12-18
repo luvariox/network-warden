@@ -69,7 +69,7 @@ func TestTransferAgainstLocalServer(t *testing.T) {
 			}
 		}
 	}))
-	defer srv.Close()
+	defer closeFast(srv)
 	local := Server{Provider: "test", Name: "local", DownURL: srv.URL + "/down", UpURL: srv.URL + "/up"}
 	old := Cloudflare
 	Cloudflare = local
@@ -213,7 +213,7 @@ func TestUploadIsNotInflatedBySendBuffers(t *testing.T) {
 		}
 		w.Write([]byte("ok"))
 	}))
-	defer srv.Close()
+	defer closeFast(srv)
 	var total atomic.Int64
 	r := transfer(context.Background(), srv.URL, true, 2, 4*time.Second, 0, &total, func(float64, float64) {})
 	if r.err != nil {
