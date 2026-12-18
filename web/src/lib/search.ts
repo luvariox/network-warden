@@ -74,7 +74,7 @@ export const staticEntries: SearchEntry[] = [
   e(chk, 'This PC\'s network adapter', 'network adapter', 'cable ethernet link errors'),
   e(chk, '"Is it this PC?" checks', 'Is it this PC', 'vpn proxy power saving'),
   e(chk, 'Data use per app', 'Data use per app', 'usage bandwidth per app traffic bdix'),
-  e(chk, "Name networks after the router's brand", "Name networks after the router's brand", 'router name brand network name cudy tp-link'),
+  e(chk, "Name networks after the router's brand", "Name networks after the router's brand", 'router name brand network name tp-link tenda'),
   // apps
   e(apps, 'Apps to check', '', 'discord whatsapp telegram zoom teams youtube netflix steam chatgpt'),
   // alerts

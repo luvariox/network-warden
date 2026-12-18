@@ -39,7 +39,7 @@ func TestRouterModelLive(t *testing.T) {
 
 func TestShortMaker(t *testing.T) {
 	for in, want := range map[string]string{
-		"Shenzhen Cudy Technology Co., Ltd.": "Cudy",
+		"Shenzhen Tenda Technology Co., Ltd.": "Tenda",
 		"TP-LINK TECHNOLOGIES CO.,LTD.":      "TP-LINK",
 		"Huawei Technologies Co.,Ltd":        "Huawei",
 		"Shenzhen":                           "Shenzhen",
@@ -66,6 +66,6 @@ func TestRouterBrandLive(t *testing.T) {
 	oui.m, oui.loaded = parseCompactOUI(parseManuf(f)), true
 	oui.Unlock()
 	mac := gatewayMAC(win.ReadAdapter().Gateway)
-	name := NetworkDisplayName("Dot Internet", "", mac, vendorFor(mac)+" router", false)
+	name := NetworkDisplayName("Your ISP", "", mac, vendorFor(mac)+" router", false)
 	t.Logf("network name: %q", name)
 }
