@@ -2,6 +2,7 @@ package dnsfilter
 
 import (
 	"encoding/binary"
+	"math/rand"
 	"net"
 	"strings"
 	"sync"
@@ -214,5 +215,34 @@ func TestServer(t *testing.T) {
 	r = ask(t, addr, query("x.allowed.test", TypeA), false)
 	if r[3]&0x0F != 2 {
 		t.Errorf("rcode %d", r[3]&0x0F)
+	}
+}
+
+// TestGarbageNeverPanics feeds random and truncated packets to the parser,
+// the reply builder and the rule matcher.
+func TestGarbageNeverPanics(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	r := NewRules()
+	r.AddList("x", strings.NewReader("||a.b^\n0.0.0.0 c.d\n"))
+	s := &Server{Decide: r.Match}
+	good := query("ads.example.com", TypeAAAA)
+	for i := 0; i < 200000; i++ {
+		var b []byte
+		if i%2 == 0 {
+			b = make([]byte, rng.Intn(80))
+			rng.Read(b)
+		} else {
+			b = append([]byte(nil), good[:rng.Intn(len(good)+1)]...)
+			if len(b) > 0 {
+				b[rng.Intn(len(b))] = byte(rng.Intn(256))
+			}
+		}
+		if q, err := ParseQuery(b); err == nil {
+			BlockedReply(b, q)
+			servfail(b, q)
+		}
+		s.Answer(b, false)
+		r.Match(string(b))
+		parseLine(string(b))
 	}
 }

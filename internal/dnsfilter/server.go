@@ -178,9 +178,14 @@ func (s *Server) Close() {
 	s.wg.Wait()
 }
 
+// maxInFlight caps how many lookups are answered at once, so a flood from a
+// local program can't use up memory.
+const maxInFlight = 512
+
 func (s *Server) serveUDP(u *net.UDPConn) {
 	defer s.wg.Done()
 	buf := make([]byte, 4096)
+	sem := make(chan struct{}, maxInFlight)
 	for {
 		n, from, err := u.ReadFromUDP(buf)
 		if err != nil {
@@ -190,7 +195,13 @@ func (s *Server) serveUDP(u *net.UDPConn) {
 			continue
 		}
 		pkt := append([]byte(nil), buf[:n]...)
+		select {
+		case sem <- struct{}{}:
+		default:
+			continue // too busy: the asker will retry
+		}
 		go func() {
+			defer func() { <-sem }()
 			if r := s.Answer(pkt, false); r != nil {
 				u.WriteToUDP(r, from)
 			}
@@ -200,6 +211,7 @@ func (s *Server) serveUDP(u *net.UDPConn) {
 
 func (s *Server) serveTCP(t *net.TCPListener) {
 	defer s.wg.Done()
+	sem := make(chan struct{}, 64)
 	for {
 		c, err := t.Accept()
 		if err != nil {
@@ -208,7 +220,14 @@ func (s *Server) serveTCP(t *net.TCPListener) {
 			}
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			c.Close()
+			continue
+		}
 		go func() {
+			defer func() { <-sem }()
 			defer c.Close()
 			for {
 				c.SetDeadline(time.Now().Add(10 * time.Second))

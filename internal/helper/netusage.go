@@ -124,15 +124,22 @@ func stopNetUsage() {
 	}
 }
 
+// pathOf names the program behind a process id (caller holds netUsage). A
+// name older than a minute is checked again, since Windows reuses ids; the
+// old name is kept for a process that has ended.
 func pathOf(pid uint32) string {
-	if p, ok := netUsage.paths[pid]; ok && p != "" {
+	old, ok := netUsage.paths[pid]
+	if ok && old != "" && time.Since(netUsage.pathSeen[pid]) < time.Minute {
+		return old
+	}
+	if len(netUsage.paths) > 5000 {
+		netUsage.paths, netUsage.pathSeen = map[uint32]string{}, map[uint32]time.Time{}
+	}
+	if p := processPath(pid); p != "" {
+		netUsage.paths[pid], netUsage.pathSeen[pid] = p, time.Now()
 		return p
 	}
-	p := processPath(pid)
-	if p != "" {
-		netUsage.paths[pid] = p
-	}
-	return p
+	return old
 }
 
 func processPath(pid uint32) string {
