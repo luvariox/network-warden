@@ -15,7 +15,7 @@ import (
 )
 
 // appVersion is set at build time with -ldflags "-X main.appVersion=…".
-var appVersion = "2.0.0-beta.1"
+var appVersion = "2.0.0-beta.2"
 
 const repo = "luvariox/network-warden"
 

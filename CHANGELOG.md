@@ -2,7 +2,7 @@
 
 Newest version first. Each version lists what's **new**, what's **fixed** and what **changed**, in plain words. This file is also shown inside the app (sidebar → What's new) and used for the release notes on GitHub.
 
-## 2.0.0-beta.2 — not released yet
+## 2.0.0-beta.2 — December 18, 2026
 
 ### New
 - **Search everything:** press Ctrl+K (or /) anywhere, or use the box on the Settings page. Find any page, setting, server, app or device, even with everyday words like "autostart" or "discord". Choosing a result opens it and highlights it.
