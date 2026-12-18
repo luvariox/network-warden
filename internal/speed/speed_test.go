@@ -153,6 +153,15 @@ func TestDataLimitIsEnforced(t *testing.T) {
 	if !res.Phases[0].Limited {
 		t.Fatal("phase not marked as limited")
 	}
+	// cut-short measurements don't judge loss and stability
+	for _, p := range res.Phases {
+		if p.Limited && p.Seconds < MinJudgeSec && !p.Short {
+			t.Fatalf("a %.1f s measurement was used to judge loss: %+v", p.Seconds, p)
+		}
+	}
+	if !res.NoLoadVerdict {
+		t.Fatal("result judged loss/stability from cut-short measurements only")
+	}
 	if _, err := json.Marshal(res); err != nil {
 		t.Fatal(err)
 	}

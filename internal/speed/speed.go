@@ -86,6 +86,8 @@ type Phase struct {
 	LossPct     float64 `json:"lossPct"`           // pings lost while loaded
 	Stability   float64 `json:"stability"`         // 0-100, 100 = perfectly steady
 	Limited     bool    `json:"limited,omitempty"` // ended early to stay within the data limit
+	Seconds     float64 `json:"seconds,omitempty"` // how long it ran
+	Short       bool    `json:"short,omitempty"`   // too short to judge loss and stability
 	Bytes       int64   `json:"bytes"`
 	Error       string  `json:"error,omitempty"`
 }
@@ -112,13 +114,22 @@ type Result struct {
 	RPMLabel   string       `json:"rpmLabel"`
 	LossPct    float64      `json:"lossUnderLoadPct"`
 	Stability  float64      `json:"stability"`
-	PlanPct    float64      `json:"planPct,omitempty"` // download as % of plan speed
-	DataMB     float64      `json:"dataMB"`
-	Phases     []Phase      `json:"phases"`
-	Stopped    bool         `json:"stopped,omitempty"`
-	Error      string       `json:"error,omitempty"`
-	Legacy     bool         `json:"legacy,omitempty"`
+	// NoLoadVerdict: every measurement was too short to judge loss and stability
+	NoLoadVerdict bool    `json:"noLoadVerdict,omitempty"`
+	PlanPct       float64 `json:"planPct,omitempty"` // download as % of plan speed
+	DataMB        float64 `json:"dataMB"`
+	Phases        []Phase `json:"phases"`
+	Stopped       bool    `json:"stopped,omitempty"`
+	Error         string  `json:"error,omitempty"`
+	Legacy        bool    `json:"legacy,omitempty"`
 }
+
+// A measurement shorter than this, or with fewer pings, isn't used to judge
+// loss and stability under load.
+const (
+	MinJudgeSec   = 4.0
+	MinJudgePings = 20
+)
 
 // Progress is reported while a test runs.
 type Progress struct {
@@ -364,9 +375,15 @@ func startPinger(dst net.IP) *pinger {
 
 // take returns and resets the samples since the last call.
 func (p *pinger) take() (vals []float64, lossPct float64) {
+	vals, lossPct, _ = p.takeN()
+	return
+}
+
+// takeN also returns how many pings were sent.
+func (p *pinger) takeN() (vals []float64, lossPct float64, sent int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	vals = p.ok
+	vals, sent = p.ok, p.sent
 	if p.sent > 0 {
 		lossPct = 100 * float64(p.lost) / float64(p.sent)
 	}
@@ -448,6 +465,7 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 			}
 		}
 		var r transferResult
+		started := time.Now()
 		switch ph.Provider {
 		case "mlab":
 			r = runNDT7(ctx, ph.Direction, &dataBytes, report)
@@ -463,7 +481,11 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 				streams = 8
 			}
 		}
-		loaded, loss := pg.take()
+		loaded, loss, sent := pg.takeN()
+		ph.Seconds = round1(time.Since(started).Seconds())
+		// loss and stability need time: 2 seconds (about a dozen pings) can't tell
+		// one unlucky ping from a real problem
+		ph.Short = ph.Seconds < MinJudgeSec || sent < MinJudgePings
 		ph.Mbps = round1(r.mbps)
 		ph.Bytes = r.bytes
 		ph.LoadedMs = round1(Median(loaded))
@@ -477,9 +499,11 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 		res.Phases = append(res.Phases, ph)
 		if ph.Error == "" && ph.Mbps > 0 {
 			if ph.Streams > 1 || ph.Provider == "mlab" {
-				stabilities = append(stabilities, ph.Stability)
 				loadedAll = append(loadedAll, loaded...)
-				lossAll = append(lossAll, loss)
+				if !ph.Short {
+					stabilities = append(stabilities, ph.Stability)
+					lossAll = append(lossAll, loss)
+				}
 			}
 			switch {
 			case ph.Direction == "down" && ph.Streams == 1 && ph.Provider != "mlab":
@@ -541,6 +565,8 @@ func Run(ctx context.Context, o Options, progress func(Progress)) Result {
 	}
 	if len(stabilities) > 0 {
 		res.Stability = Median(stabilities)
+	} else {
+		res.NoLoadVerdict = true
 	}
 	if o.PlanDownMbps > 0 {
 		res.PlanPct = math.Round(100 * res.DownMbps / o.PlanDownMbps)

@@ -137,3 +137,28 @@ func TestAppUsageDefaultsForOldSettings(t *testing.T) {
 		t.Errorf("appUsage %v, usage alerts %v", c.Checks.AppUsage, c.Notify.Categories["usage"])
 	}
 }
+
+func TestFullTestDataLimit(t *testing.T) {
+	e := newTestEngine(t)
+	for _, c := range []struct {
+		mode, metered string
+		cfgMB, want   float64
+	}{
+		{"full", "unrestricted", 0, 0}, // full runs every measurement fully
+		{"full", "", 0, 0},             // unknown counts as unmetered
+		{"full", "fixed", 0, 1200},     // metered: keep the limit
+		{"full", "variable", 0, 1200},
+		{"quick", "unrestricted", 0, 400}, // lighter tests keep theirs
+		{"standard", "unrestricted", 0, 800},
+		{"full", "unrestricted", 500, 500}, // a chosen limit always wins
+		{"full", "unrestricted", -1, 0},    // "no limit"
+	} {
+		e.mu.Lock()
+		e.net.Metered = c.metered
+		e.cfg.Speed.MaxTestMB = c.cfgMB
+		e.mu.Unlock()
+		if got := e.speed.options(c.mode).MaxMB; got != c.want {
+			t.Errorf("%+v: limit %.0f", c, got)
+		}
+	}
+}

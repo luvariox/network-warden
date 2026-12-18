@@ -11,6 +11,8 @@ Newest version first. Each version lists what's **new**, what's **fixed** and wh
 - **Your router's name:** networks are named after your ISP and your router's brand, e.g. "Dot Internet · Cudy router", asked from the router itself where it supports it (UPnP) or taken from the public list of device makers. This can be turned off in Settings. When the brand isn't known, the name is just your ISP, as in version 1.
 
 ### Fixed
+- **Full speed tests are really full:** with the automatic data limit, a Full test now runs every measurement for its whole time (the data it will use is shown before it starts). It keeps the 1.2 GB limit on metered connections such as a phone hotspot. Before, on fast lines every measurement stopped after a second or two.
+- **No more fake "loss under load":** a measurement only a few seconds long (about a dozen pings) can't tell one unlucky ping from a real problem, so it no longer judges loss and stability. It shows "too short to judge" instead of numbers like 8.3%.
 - After updating, the Overview could still say an *older* version "is available" (left over from a check made before the update).
 
 ## 2.0.0-beta.3 — December 18, 2026

@@ -64,7 +64,7 @@ func (s *SpeedManager) options(mode string) speed.Options {
 	cfg := s.e.Config()
 	e := s.e
 	e.mu.RLock()
-	cc, key := e.net.Country, e.net.Key
+	cc, key, metered := e.net.Country, e.net.Key, e.net.Metered
 	plan, planUp := cfg.Speed.PlanDownMbps, cfg.Speed.PlanUpMbps
 	if p := cfg.netPrefs(e.net.Key).Plan; p.DownMbps > 0 {
 		plan, planUp = p.DownMbps, p.UpMbps
@@ -81,6 +81,11 @@ func (s *SpeedManager) options(mode string) speed.Options {
 		o.MaxMB = cfg.Speed.MaxTestMB
 	case cfg.Speed.MaxTestMB == 0:
 		o.MaxMB = autoMaxMB[o.Mode]
+		// a full test runs every measurement for its whole time, except on a
+		// metered connection (phone hotspot, limited plan)
+		if o.Mode == speed.Full && !isMetered(metered) {
+			o.MaxMB = 0
+		}
 	}
 	s.mu.Lock()
 	o.Domestic = s.servers["dom:"+cc]
@@ -240,8 +245,10 @@ var asian = map[string]bool{"BD": true, "IN": true, "PK": true, "NP": true, "LK"
 
 // monthMB is the data used by speed tests this calendar month.
 // autoMaxMB is the default data limit per test type (a 1 Gbps line would otherwise
-// use over 1 GB for even the quick test).
+// use over 1 GB for even the quick test). Full only uses it on metered connections.
 var autoMaxMB = map[speed.Mode]float64{speed.Quick: 400, speed.Standard: 800, speed.Full: 1200}
+
+func isMetered(cost string) bool { return cost == "fixed" || cost == "variable" }
 
 // knownSpeed is the last measured speed on a network, for a realistic data estimate.
 func (s *SpeedManager) knownSpeed(netKey string) (down, up float64) {
@@ -298,6 +305,9 @@ func (s *SpeedManager) View() SpeedView {
 // manual tests only the cap (the dashboard shows the estimate first).
 func (s *SpeedManager) Start(trigger, mode string) error {
 	cfg := s.e.Config()
+	if cfg.Speed.MaxTestMB == 0 && (mode == "full" || (mode == "" && cfg.Speed.Mode == "full")) {
+		s.e.metered() // fresh: a full test only has no data limit on an unmetered connection
+	}
 	o := s.options(mode)
 	if cfg.Speed.MonthlyCapMB > 0 && s.monthMB()+o.EstimateMB() > cfg.Speed.MonthlyCapMB {
 		msg := fmt.Sprintf("This test (~%.0f MB) would go over your monthly speed-test limit of %.0f MB.", o.EstimateMB(), cfg.Speed.MonthlyCapMB)

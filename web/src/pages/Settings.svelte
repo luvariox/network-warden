@@ -315,14 +315,14 @@
     <div class="row" style="margin-top:8px">
       <label class="field"><span>Data limit per test</span>
         <select bind:value={c.speed.maxTestMB}>
-          <option value={0}>Automatic (Quick 400 MB · Standard 800 MB · Full 1.2 GB)</option>
+          <option value={0}>Automatic (Quick 400 MB · Standard 800 MB · Full: no limit, 1.2 GB on metered connections)</option>
           <option value={100}>100 MB</option><option value={250}>250 MB</option><option value={500}>500 MB</option>
           <option value={1000}>1 GB</option><option value={2000}>2 GB</option><option value={-1}>No limit</option>
         </select>
       </label>
       <label class="field" style="max-width:300px"><span>Monthly limit for speed tests (MB, 0 = no limit)</span><input type="number" min="0" step="500" bind:value={c.speed.monthlyCapMB} /></label>
     </div>
-    <small class="muted">On fast connections a test ends early once its limit is reached. Results stay accurate, but a lower limit makes them less precise above a few hundred Mbps.</small>
+    <small class="muted">On fast connections a measurement is shortened once its share of the limit is used. Speeds stay about right, but loss and stability under load need a few seconds, so shortened measurements don't judge them. The data a test will use is shown before it starts.</small>
     <Toggle bind:checked={c.speed.allowMLab} label="Also use M-Lab (NDT7) servers">
       <small class="muted warn-text">Privacy: M-Lab publishes every test, including your public IP address, as open research data.</small>
     </Toggle>

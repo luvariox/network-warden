@@ -148,8 +148,8 @@
         {#if result.domesticDownMbps}<div class="kpi"><span class="label">In-country download</span><b>{mbps(result.domesticDownMbps)}</b></div>{/if}
         {#if result.intlDownMbps}<div class="kpi"><span class="label">International download</span><b>{mbps(result.intlDownMbps)}</b></div>{/if}
         {#if result.singleMbps}<div class="kpi"><span class="label">Single connection</span><b>{mbps(result.singleMbps)}</b><small class="muted">what one download gets</small></div>{/if}
-        <div class="kpi"><span class="label">Loss under load</span><b>{pct(result.lossUnderLoadPct, 1)}</b></div>
-        <div class="kpi"><span class="label">Stability</span><b>{result.stability ? result.stability + '/100' : '–'}</b></div>
+        <div class="kpi" title={result.noLoadVerdict ? 'Every measurement was too short to judge this (a few seconds). Run a Full test, or raise the data limit in Settings.' : ''}><span class="label">Loss under load</span><b>{result.noLoadVerdict ? '–' : pct(result.lossUnderLoadPct, 1)}</b>{#if result.noLoadVerdict}<small class="muted">too short to judge</small>{/if}</div>
+        <div class="kpi" title={result.noLoadVerdict ? 'Every measurement was too short to judge this (a few seconds). Run a Full test, or raise the data limit in Settings.' : ''}><span class="label">Stability</span><b>{!result.noLoadVerdict && result.stability ? result.stability + '/100' : '–'}</b>{#if result.noLoadVerdict}<small class="muted">too short to judge</small>{/if}</div>
         <div class="kpi"><span class="label">Jitter (idle)</span><b>{ms(result.idleJitterMs)}</b></div>
         <div class="kpi"><span class="label">Data used</span><b>{mb(result.dataMB)}</b></div>
       </div>
@@ -162,9 +162,9 @@
               <tbody>
                 {#each result.phases as p}
                   <tr>
-                    <td>{p.server} <small class="muted">{p.provider}{p.route ? ' · ' + routeName[p.route] : p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}{#if p.limited}<br /><small class="muted">ended early: data limit reached</small>{/if}</td>
+                    <td>{p.server} <small class="muted">{p.provider}{p.route ? ' · ' + routeName[p.route] : p.domestic ? ' · in-country' : ''}</small>{#if p.error}<br /><small class="muted">{p.error}</small>{/if}{#if p.limited}<br /><small class="muted">shortened to {p.seconds ? p.seconds + ' s ' : ''}to stay within the data limit (Settings → Speed test)</small>{/if}</td>
                     <td>{p.direction}</td><td class="num">{p.streams}</td><td class="num">{mbps(p.mbps)}</td>
-                    <td class="num">{ms(p.loadedMs)}</td><td class="num">{pct(p.lossPct, 1)}</td><td class="num">{p.stability || '–'}</td>
+                    <td class="num">{ms(p.loadedMs)}</td><td class="num" title={p.short ? 'Too short to judge' : ''}>{p.short ? '–' : pct(p.lossPct, 1)}</td><td class="num" title={p.short ? 'Too short to judge' : ''}>{p.short ? '–' : p.stability || '–'}</td>
                   </tr>
                 {/each}
               </tbody>

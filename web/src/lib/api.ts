@@ -83,11 +83,11 @@ export interface EventT { id: number; t: number; level: string; kind: string; ke
 export interface Note { id: number; t: number; eventId?: number; network?: string; text: string }
 export interface SpeedProgress { phase: string; fraction: number; liveMbps: number; liveMs: number; dataMB: number }
 export interface RouteSpeed { route: 'isp' | 'exchange' | 'cache' | 'intl'; server: string; note?: string; mbps: number }
-export interface SpeedPhase { server: string; provider: string; domestic: boolean; route?: string; note?: string; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; limited?: boolean; error?: string }
+export interface SpeedPhase { server: string; provider: string; domestic: boolean; route?: string; note?: string; direction: string; streams: number; mbps: number; loadedMs: number; loadedP90Ms: number; lossPct: number; stability: number; bytes: number; limited?: boolean; seconds?: number; short?: boolean; error?: string }
 export interface SpeedResult {
   at: number; network: string; mode: string; trigger: string; downMbps: number; upMbps: number; singleMbps?: number; domesticDownMbps?: number; intlDownMbps?: number
   idleMs: number; idleJitterMs: number; downLoadedMs: number; upLoadedMs: number; bloatMs: number; grade: string; rpm: number; rpmLabel: string; lossUnderLoadPct: number
-  stability: number; planPct?: number; dataMB: number; phases: SpeedPhase[]; routes?: RouteSpeed[]; stopped?: boolean; error?: string; legacy?: boolean
+  stability: number; noLoadVerdict?: boolean; planPct?: number; dataMB: number; phases: SpeedPhase[]; routes?: RouteSpeed[]; stopped?: boolean; error?: string; legacy?: boolean
 }
 export interface SpeedView { running: boolean; progress: SpeedProgress; last?: SpeedResult; monthMB: number; capMB: number; estimateMB: Record<string, number>; metered: string }
 export interface Usage { thisHourMB: number; lastHourMB: number; todayMB: number; monthMB: number; byCategoryTodayMB: Record<string, number>; estimateMBPerHour: number }
