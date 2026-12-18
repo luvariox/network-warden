@@ -330,6 +330,25 @@ Generated {{.Now}} by Network Warden {{.Version}}. Times are local ({{.TZ}}).</p
 <tr><td>Packet loss evening vs rest</td><td>{{printf "%.2f" .S.EveningLoss}}% vs {{printf "%.2f" .S.RestLoss}}%</td></tr>{{end}}
 {{if .S.SpeedTests}}<tr><td>Speed (median of {{.S.SpeedTests}} tests)</td><td>{{printf "%.0f" .S.MedianDown}} Mbps down / {{printf "%.0f" .S.MedianUp}} Mbps up{{if .S.PlanPct}} — {{printf "%.0f" .S.PlanPct}}% of the {{printf "%.0f" .S.PlanMbps}} Mbps plan{{end}}</td></tr>{{end}}
 </table>
+<h2>Your connection</h2>
+{{with .C}}<table class="kv">
+{{if .ISP}}<tr><td>Internet provider</td><td>{{.ISP}}{{if .ASN}} (AS{{.ASN}}{{if .ASName}} {{.ASName}}{{end}}){{end}}</td></tr>{{end}}
+{{if .Name}}<tr><td>Network</td><td>{{.Name}}</td></tr>{{end}}
+{{if .PublicIPv4}}<tr><td>Public IP address</td><td><b>{{.PublicIPv4}}</b></td></tr>{{end}}
+{{if .PublicIPv6}}<tr><td>IPv6 address{{if gt (len .PublicIPv6) 1}}es{{end}}</td><td>{{range .PublicIPv6}}{{.}}<br>{{end}}</td></tr>{{end}}
+{{if .ISPHop}}<tr><td>ISP gateway (first hop)</td><td>{{.ISPHop}}</td></tr>{{end}}
+{{if .Kind}}<tr><td>Connection</td><td>{{.Kind}}{{if .SSID}} "{{.SSID}}"{{end}}{{if .LinkMbps}}, link {{printf "%.0f" .LinkMbps}} Mbps{{end}}</td></tr>{{end}}
+{{if .Router}}<tr><td>Router</td><td>{{.Router}}</td></tr>{{end}}
+{{if .DNS}}<tr><td>DNS servers</td><td>{{range $i, $d := .DNS}}{{if $i}}, {{end}}{{$d}}{{end}}</td></tr>{{end}}
+{{if .CGNAT}}<tr><td>Shared address (CGNAT)</td><td>{{.CGNAT}}{{if .CGNATNote}} — {{.CGNATNote}}{{end}}</td></tr>{{end}}
+{{if .Edge}}<tr><td>Cloudflare entry point</td><td>{{.Edge}}</td></tr>{{end}}
+</table>
+{{if .Hidden}}<p class="meta">Privacy mode is on, so IP addresses and network names are left out. Turn it off when sending this to your ISP so they can find your connection.</p>
+{{else if .Current}}<p class="meta">Addresses as of when this report was made.{{if not .IPChanges}} No address changes were recorded in this period.{{end}}</p>
+{{else}}<p class="meta">This report covers a network you're no longer on, so its current addresses aren't known; changes recorded at the time are listed below.</p>{{end}}
+{{if .IPChanges}}<p><b>Address changes in this period</b></p><table><tr><th>Time</th><th>Change</th></tr>
+{{range .IPChanges}}<tr><td>{{time .T}}</td><td>{{.Title}}{{if .Detail}}<br><small>{{.Detail}}</small>{{end}}</td></tr>{{end}}</table>{{end}}
+{{end}}
 <h2>Events ({{len .Events}})</h2>
 {{if .Events}}<table><tr><th>Time</th><th>Type</th><th>What happened</th><th>Duration</th></tr>
 {{range .Events}}<tr><td>{{time .T}}</td><td class="{{.Level}}">{{lvl .Level}}</td><td><b>{{.Title}}</b>{{if .Detail}}<br>{{range lines .Detail}}{{.}}<br>{{end}}{{end}}{{range .Notes}}<span class="note">📝 {{.Text}}</span>{{end}}</td><td>{{if .DurMs}}{{dur .DurMs}}{{end}}</td></tr>
@@ -344,6 +363,68 @@ Generated {{.Now}} by Network Warden {{.Version}}. Times are local ({{.TZ}}).</p
 <h2>How this was measured</h2>
 <p>Network Warden runs on this PC and measures continuously: the router, the ISP's own network, servers inside the country, international gateways, the nearest internet edges (Cloudflare, Google), DNS, and regions abroad. A problem is only reported when it lasts at least {{.Persist}} seconds and affects most servers of a layer, so a single slow server is not blamed on the ISP. Speed tests are paused from the measurement history so they don't count as problems.</p>
 </body></html>`))
+
+// reportConn is the "Your connection" section: what an ISP needs to find
+// this line in their records.
+type reportConn struct {
+	Current    bool     // describes the network the report is about
+	Name       string   // network name (hidden in privacy mode)
+	ISP, ASN   string   // provider and AS number
+	ASName     string   // registered AS name
+	PublicIPv4 string   // public address the internet sees
+	PublicIPv6 []string // this PC's global IPv6 addresses
+	ISPHop     string   // first router inside the ISP
+	Kind       string   // Ethernet / Wi-Fi
+	SSID       string
+	LinkMbps   float64
+	Router     string
+	DNS        []string
+	CGNAT      string // yes | possible | no
+	CGNATNote  string
+	Edge       string // Cloudflare data centre the traffic enters
+	IPChanges  []store.Event
+	Hidden     bool // privacy mode: addresses left out
+}
+
+func (e *Engine) reportConnection(o ReportOptions, names map[string]string) reportConn {
+	e.mu.RLock()
+	n, a := e.net, e.adapter
+	e.mu.RUnlock()
+	c := reportConn{Current: o.Network == "" || o.Network == n.Key, Hidden: o.Privacy}
+	if !c.Current { // a past network: only what was stored about it
+		nets, _ := e.store.Networks()
+		for _, raw := range nets {
+			var p NetworkProfile
+			if json.Unmarshal(raw, &p) == nil && p.Key == o.Network {
+				c.ISP, c.ASN = p.ISP, p.ASN
+			}
+		}
+		if !o.Privacy {
+			c.Name = names[o.Network]
+		}
+	} else {
+		c.ISP, c.ASN, c.ASName, c.Edge = n.ISP, n.ASN, n.ASName, n.Colo
+		c.Kind, c.LinkMbps = a.Kind, a.LinkMbps
+		if n.NAT.Checked {
+			c.CGNAT, c.CGNATNote = n.NAT.CGNAT, n.NAT.CGNATNote
+		}
+		if !o.Privacy {
+			c.Name, c.SSID = n.Name, n.SSID
+			c.PublicIPv4, c.PublicIPv6 = n.PublicIP, a.IPv6Global
+			c.ISPHop, c.Router, c.DNS = n.ISPHop, a.Gateway, a.DNS
+		}
+	}
+	if !o.Privacy { // address changes during the period, whatever the report filters
+		evs, _ := e.store.Events(store.EventFilter{From: o.From, To: o.To, Network: o.Network, Limit: 20000})
+		for _, ev := range evs {
+			if ev.Kind == "change" && (ev.Title == "Public IP changed" || strings.HasPrefix(ev.Title, "Switched network")) {
+				c.IPChanges = append(c.IPChanges, ev)
+			}
+		}
+		sort.Slice(c.IPChanges, func(i, j int) bool { return c.IPChanges[i].T < c.IPChanges[j].T })
+	}
+	return c
+}
 
 // WriteReport renders the printable HTML report.
 func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
@@ -390,7 +471,7 @@ func (e *Engine) WriteReport(w io.Writer, o ReportOptions) error {
 	}
 	zone, _ := time.Now().Zone()
 	return reportTmpl.Execute(w, map[string]any{
-		"S": s, "O": o, "Events": evs, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
+		"S": s, "O": o, "C": e.reportConnection(o, names), "Events": evs, "Traces": traces, "Speeds": speeds, "Window": window, "Net": netName,
 		"Now": time.Now().Format("Jan 2, 2006 15:04"), "Version": appVersion, "TZ": zone, "Persist": e.Config().Thresholds.PersistSec,
 	})
 }

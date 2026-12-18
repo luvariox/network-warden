@@ -357,3 +357,91 @@ func TestReportRenders(t *testing.T) {
 func alertChannel(kind, token, chat string) alert.Channel {
 	return alert.Channel{ID: "c1", Kind: kind, Name: "Phone", Enabled: true, BotToken: token, ChatID: chat}
 }
+
+// Webhook addresses are encrypted before the config is checked; the check must
+// still see the real address (Discord and webhook channels used to be refused).
+func TestWebhookChannelsSave(t *testing.T) {
+	for _, ch := range []alert.Channel{
+		{ID: "d1", Kind: "discord", Name: "Discord", Enabled: true, URL: "https://discord.com/api/webhooks/123/abc"},
+		{ID: "w1", Kind: "webhook", Name: "Hook", Enabled: true, URL: "https://example.com/hook?key=s3cret"},
+	} {
+		e := newTestEngine(t)
+		h := e.Handler(8642)
+		save := func(c *Config) *httptest.ResponseRecorder {
+			body, _ := json.Marshal(c)
+			r := httptest.NewRequest("POST", "http://127.0.0.1:8642/api/config", bytes.NewReader(body))
+			r.RemoteAddr, r.Host = simBrowser, "127.0.0.1:8642"
+			r.Header.Set(csrfHeader, "1")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w
+		}
+		c := e.Config()
+		c.Notify.Channels = append(c.Notify.Channels, ch)
+		w := save(c)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", ch.Kind, w.Code, w.Body.String())
+		}
+		if strings.Contains(w.Body.String(), ch.URL) {
+			t.Fatalf("%s: address shown to the dashboard", ch.Kind)
+		}
+		if saved, _ := os.ReadFile(e.cfgPath); strings.Contains(string(saved), ch.URL) {
+			t.Fatalf("%s: address stored in plain text", ch.Kind)
+		}
+		// saving again (the dashboard sends the mask back) keeps the address
+		var back Config
+		json.Unmarshal(w.Body.Bytes(), &back)
+		if w := save(&back); w.Code != 200 {
+			t.Fatalf("%s resave: %d %s", ch.Kind, w.Code, w.Body.String())
+		}
+		if got := decryptChannels(e.Config().Notify.Channels)[0].URL; got != ch.URL {
+			t.Fatalf("%s: address lost: %q", ch.Kind, got)
+		}
+		// and a config file with the encrypted address loads again
+		if _, err := loadConfig(e.cfgPath); err != nil {
+			t.Fatalf("%s: reload: %v", ch.Kind, err)
+		}
+	}
+	// a wrong Discord address is still refused with the friendly message
+	e := newTestEngine(t)
+	c := e.Config()
+	c.Notify.Channels = []alert.Channel{{ID: "d1", Kind: "discord", Name: "D", Enabled: true, URL: protect("https://example.com/x")}}
+	if err := c.validate(); err == nil || !strings.Contains(err.Error(), "Discord webhook URL") {
+		t.Fatal(err)
+	}
+}
+
+// The report must identify the line for the ISP, and leave addresses out in privacy mode.
+func TestReportShowsConnection(t *testing.T) {
+	e := newTestEngine(t)
+	e.mu.Lock()
+	e.net.Key, e.net.Name, e.net.ISP, e.net.ASN, e.net.ASName = "AS64500/aa", "Home", "ExampleNet", "64500", "EXAMPLENET-AS"
+	e.net.PublicIP, e.net.ISPHop = "203.0.113.7", "198.51.100.1"
+	e.adapter.Kind, e.adapter.Gateway, e.adapter.DNS = "Ethernet", "192.168.1.1", []string{"192.168.1.1"}
+	e.adapter.IPv6Global = []string{"2001:db8::7"}
+	e.mu.Unlock()
+	e.addEvent(store.Event{Level: "info", Kind: "change", Layer: "isp", Title: "Public IP changed", Detail: "203.0.113.6 → 203.0.113.7 (router reconnected or ISP reassigned)"})
+	render := func(privacy bool) string {
+		var buf bytes.Buffer
+		o := ReportOptions{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Minute), Privacy: privacy, ProblemsOnly: true}
+		if err := e.WriteReport(&buf, o); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	out := render(false)
+	for _, want := range []string{"Your connection", "ExampleNet (AS64500 EXAMPLENET-AS)", "203.0.113.7", "2001:db8::7", "198.51.100.1", "Ethernet", "203.0.113.6 → 203.0.113.7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q", want)
+		}
+	}
+	out = render(true)
+	for _, leak := range []string{"203.0.113.7", "203.0.113.6", "2001:db8::7", "198.51.100.1", "192.168.1.1"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("privacy report shows %q", leak)
+		}
+	}
+	if !strings.Contains(out, "ExampleNet (AS64500") || !strings.Contains(out, "Privacy mode is on") {
+		t.Error("privacy report should still name the ISP and explain what's hidden")
+	}
+}

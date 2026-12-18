@@ -355,7 +355,8 @@ func (c *Config) validate() error {
 		}
 		seen[chn.ID] = true
 		if chn.Enabled {
-			if err := chn.Validate(); err != nil {
+			// secrets are stored encrypted: check the real values, not the ciphertext
+			if err := decryptChannels([]alert.Channel{*chn})[0].Validate(); err != nil {
 				return fmt.Errorf("alert channel %q: %v", chn.Name, err)
 			}
 		}
