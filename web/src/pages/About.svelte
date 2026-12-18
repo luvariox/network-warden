@@ -7,6 +7,13 @@
   let about = $state<{ version: string; dataDir: string; services: { name: string; why: string; sees: string }[] } | null>(null)
   get('/api/about').then((a) => (about = a)).catch((e) => toasts.error(e))
 
+  type Progress = { state: 'idle' | 'downloading' | 'verifying' | 'restarting' | 'error'; version?: string; done: number; total: number; error?: string }
+  let prog = $state<Progress>({ state: 'idle', done: 0, total: 0 })
+  let waiting = $state(false) // waiting for the new version to answer
+  get('/api/update/progress').then((p) => (prog = p)).catch(() => {})
+  const busy = $derived(prog.state === 'downloading' || prog.state === 'verifying' || prog.state === 'restarting' || waiting)
+  const pct = $derived(prog.total > 0 ? Math.min(100, Math.round((prog.done / prog.total) * 100)) : 0)
+
   async function checkUpdate() {
     try {
       const u = await post('/api/update/check')
@@ -15,6 +22,47 @@
     } catch (e) {
       toasts.error(e)
     }
+  }
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  async function install() {
+    try {
+      prog = await post('/api/update/install')
+    } catch (e) {
+      toasts.error(e)
+      return
+    }
+    // follow the download, then wait for the new version to come up
+    while (prog.state === 'downloading' || prog.state === 'verifying') {
+      await sleep(700)
+      try {
+        prog = await get('/api/update/progress')
+      } catch {
+        break
+      }
+    }
+    if (prog.state === 'error') return
+    waiting = true
+    const from = about?.version ?? s.version
+    const until = Date.now() + 120_000
+    await sleep(3000)
+    while (Date.now() < until) {
+      try {
+        const a = await get('/api/about')
+        if (a.version !== from) break
+        const p: Progress = await get('/api/update/progress')
+        if (p.state === 'error') {
+          prog = p // the new version didn't start and this one was put back
+          waiting = false
+          return
+        }
+      } catch {
+        // the app is restarting
+      }
+      await sleep(1500)
+    }
+    location.reload()
   }
 </script>
 
@@ -32,8 +80,30 @@
         <tr><th>Data used by monitoring</th><td>{mb(s.usage.todayMB)} today · {mb(s.usage.monthMB)} this month</td></tr>
       </tbody>
     </table>
+    {#if s.update?.available || prog.state !== 'idle'}
+      <div class="update section">
+        {#if waiting || prog.state === 'restarting'}
+          <p><b>Restarting into version {prog.version}…</b> This page reloads by itself when it's ready. If the new version doesn't start, the current one is put back.</p>
+        {:else if prog.state === 'downloading' || prog.state === 'verifying'}
+          <p>
+            <b>{prog.state === 'verifying' ? 'Checking the download…' : `Downloading version ${prog.version}…`}</b>
+            {prog.total ? `${(prog.done / 1048576).toFixed(1)} of ${(prog.total / 1048576).toFixed(1)} MB` : ''}
+          </p>
+          <div class="bar"><div style="width:{pct}%"></div></div>
+        {:else}
+          {#if prog.state === 'error'}<p class="err">{prog.error}</p>{/if}
+          {#if s.update?.available}
+            <p><b>Version {s.update.latest} is available.</b> Network Warden downloads it from its GitHub release, checks it against the release's checksum, and restarts. Your settings and history stay. If the new version doesn't start, this one is put back.</p>
+            <div class="row">
+              <button class="primary" onclick={install} disabled={busy}>Download and install</button>
+              <a class="btn" href={s.update.url} target="_blank" rel="noopener">See what's new</a>
+            </div>
+          {/if}
+        {/if}
+      </div>
+    {/if}
     <div class="row" style="margin-top:12px">
-      <button onclick={checkUpdate}>Check for updates</button>
+      <button onclick={checkUpdate} disabled={busy}>Check for updates</button>
       <a class="btn" href="https://github.com/luvariox/network-warden" target="_blank" rel="noopener">Project page</a>
       <a class="btn" href="/feedback" onclick={(e) => { e.preventDefault(); router.go('/feedback') }}>Report a problem or send feedback</a>
     </div>
@@ -65,6 +135,11 @@
 
 <style>
   th { width: 170px; }
+  .update { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .update p { margin: 0 0 8px; }
+  .err { color: var(--bad); }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); transition: width 0.3s; }
   ul { padding-left: 18px; margin: 0; }
   li { margin: 4px 0; }
 </style>

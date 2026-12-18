@@ -26,10 +26,13 @@ type UpdateInfo struct {
 	Available bool   `json:"available"`
 	URL       string `json:"url,omitempty"`
 	Notes     string `json:"notes,omitempty"`
+	ExeURL    string `json:"exeUrl,omitempty"`
+	SumsURL   string `json:"sumsUrl,omitempty"`
 }
 
 // checkUpdate asks GitHub for the latest release. It only notifies: nothing is
-// downloaded or installed automatically. The request carries no personal data.
+// downloaded or installed until you press "Download and install". The request
+// carries no personal data.
 func (e *Engine) checkUpdate() {
 	beta := strings.Contains(appVersion, "-")
 	url := "https://api.github.com/repos/" + repo + "/releases/latest"
@@ -51,6 +54,10 @@ func (e *Engine) checkUpdate() {
 		Body   string `json:"body"`
 		Draft  bool   `json:"draft"`
 		Prerel bool   `json:"prerelease"`
+		Assets []struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		} `json:"assets"`
 	}
 	var list []rel
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -73,6 +80,14 @@ func (e *Engine) checkUpdate() {
 		if NewerVersion(strings.TrimPrefix(r.Tag, "v"), appVersion) {
 			info.Available, info.Latest, info.URL = true, strings.TrimPrefix(r.Tag, "v"), r.URL
 			info.Notes = r.Body
+			for _, a := range r.Assets {
+				if a.Name == exeAsset && validAssetURL(a.URL, exeAsset) {
+					info.ExeURL = a.URL
+				}
+				if a.Name == sumsAsset && validAssetURL(a.URL, sumsAsset) {
+					info.SumsURL = a.URL
+				}
+			}
 			if len(info.Notes) > 1500 {
 				info.Notes = info.Notes[:1500] + "…"
 			}
@@ -84,7 +99,7 @@ func (e *Engine) checkUpdate() {
 	e.store.SetMeta("update", string(b))
 	if info.Available && !strings.Contains(prev, `"latest":"`+info.Latest+`"`) {
 		e.addEvent(store.Event{Level: "info", Kind: "config", Title: "Network Warden " + info.Latest + " is available", Detail: "Download it from " + info.URL})
-		e.notify("Update available", "Network Warden "+info.Latest+" is available. Open the dashboard → About to download it.", "info")
+		e.notify("Update available", "Network Warden "+info.Latest+" is available. Open the dashboard → About to install it.", "info")
 	}
 }
 

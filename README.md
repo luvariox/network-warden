@@ -45,7 +45,7 @@ Tray colours: **green** all good · **amber** degraded · **red** bad / outage �
 | **Network watch** *(off by default)* | Lists devices on your network (name, maker, online/offline) and tells you when a new one joins. Turn on per network. |
 | **Router access** *(optional)* | OpenWrt: device names, Wi-Fi clients, per-device traffic, and per-device DNS lookups from the router's log. TP-Link Omada controllers via the official Open API. Everything else works without router access. |
 | **Firewall** | See which apps use the internet and where they connect. With the optional helper: close connections, block or allow apps (for an hour or permanently), get told when a new app goes online, or use strict mode (block everything not on your list). |
-| **For tinkerers** | Prometheus `/metrics`, daily CSV files, dashboard password, update check (notify only). |
+| **For tinkerers** | Prometheus `/metrics`, daily CSV files, dashboard password, update check (tells you; installs only when you press **Download and install**, after checking the download against the release checksum, and puts the old version back if the new one doesn't start). |
 
 ## Why does it ask for Windows location access?
 

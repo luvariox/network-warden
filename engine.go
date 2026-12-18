@@ -69,6 +69,11 @@ type AdapterView struct {
 
 // Engine runs all monitoring.
 type Engine struct {
+	upd     updater
+	stopped atomic.Bool
+	// restartForUpdate shuts this copy down and swaps in the new exe (set by main)
+	restartForUpdate func(newExe, version string)
+
 	mu      sync.RWMutex
 	cfg     *Config
 	cfgPath string
@@ -230,6 +235,16 @@ func (e *Engine) Start() {
 			go e.runGroup(ctx, g)
 		}
 	}
+}
+
+// Stop ends monitoring (before an update restart).
+func (e *Engine) Stop() {
+	e.stopped.Store(true)
+	e.mu.Lock()
+	if e.cancel != nil {
+		e.cancel()
+	}
+	e.mu.Unlock()
 }
 
 // Restart applies a new group/target layout.
@@ -717,6 +732,9 @@ func (e *Engine) housekeeping() {
 	defer tk.Stop()
 	n := 0
 	for range tk.C {
+		if e.stopped.Load() {
+			return
+		}
 		n++
 		cfg := e.Config()
 		paused := e.Paused()

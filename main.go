@@ -50,6 +50,9 @@ func instanceName(dataDir string) string {
 	return fmt.Sprintf(`Local\NetworkWardenSingleInstance-%08x`, f.Sum32())
 }
 
+// instanceLock is the held single-instance mutex; closed before an update restart.
+var instanceLock windows.Handle
+
 // claimMutex holds a named mutex for the life of the process (false if taken).
 func claimMutex(name string) bool {
 	p, _ := windows.UTF16PtrFromString(name)
@@ -60,6 +63,7 @@ func claimMutex(name string) bool {
 		}
 		return false
 	}
+	instanceLock = h
 	return err == nil
 }
 
@@ -133,8 +137,10 @@ func main() {
 	}
 	if err != nil {
 		win.MessageBox("Network Warden", "The dashboard couldn't start because no local port was free.\nMonitoring and the tray icon still run.")
-	} else {
-		srv := &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second,
+	}
+	var srv *http.Server
+	if err == nil {
+		srv = &http.Server{Handler: eng.Handler(cfg.DashboardPort), ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		go srv.Serve(ln)
 	}
@@ -180,6 +186,12 @@ func main() {
 
 	eng.onState = t.SetState
 	eng.notify = t.Notify
+	var pending struct{ exe, version string }
+	eng.restartForUpdate = func(newExe, version string) {
+		pending.exe, pending.version = newExe, version
+		t.Quit()
+	}
+	eng.afterStart()
 	detail := fmt.Sprintf("Version %s", appVersion)
 	if migrated {
 		detail += " · settings and history moved over from NetPulse"
@@ -204,7 +216,22 @@ func main() {
 	}
 	tray.OnEndSession = func() { shutdown("Windows shut down or you signed out") }
 	t.Run() // blocks until Quit
-	shutdown("Quit from the tray")
+	if pending.exe == "" {
+		shutdown("Quit from the tray")
+		return
+	}
+	eng.Stop()
+	shutdown("Restarting to install version " + pending.version)
+	// free the port and the single-instance lock so the new copy can take them
+	if srv != nil {
+		srv.Close()
+	}
+	windows.CloseHandle(instanceLock)
+	exe, _ := os.Executable()
+	err = swapAndRestart(exe, pending.exe, pending.version, dataDir, startExe, cameUp(instanceName(dataDir), 8*time.Second, 40*time.Second))
+	if err != nil {
+		log.Printf("update: %v", err)
+	}
 }
 
 // loadOrMigrateConfig loads networkwarden.json, or migrates NetPulse's config.json,

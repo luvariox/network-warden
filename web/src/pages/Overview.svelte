@@ -52,6 +52,7 @@
   <div class="banner info section">
     <div style="flex:1"><b>Network Warden {s.update.latest} is available.</b> You're on {s.version}.</div>
     <a class="btn" href={s.update.url} target="_blank" rel="noopener">See what's new</a>
+    <a class="btn primary" href="/about" onclick={(e) => go(e, '/about')}>Install it</a>
   </div>
 {/if}
 

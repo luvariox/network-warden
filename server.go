@@ -765,6 +765,14 @@ func (e *Engine) Handler(port int) http.Handler {
 		e.checkUpdate()
 		writeJSON(w, json.RawMessage(nonEmpty(e.store.GetMeta("update"), "{}")))
 	})
+	post("/api/update/install", func(w http.ResponseWriter, r *http.Request) {
+		if err := e.startUpdate(); err != nil {
+			jsonErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, e.upd.get())
+	})
+	api("/api/update/progress", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, e.upd.get()) })
 
 	// prometheus
 	mux.HandleFunc("/metrics", guard(func(w http.ResponseWriter, r *http.Request) {
@@ -984,7 +992,7 @@ func privacyServices() []map[string]string {
 		{"name": "Valve (Steam)", "why": "Daily list of game relay servers", "sees": "Your public IP"},
 		{"name": "Wireshark.org (only with network watch on)", "why": "Monthly download of the public list of device makers (MAC prefixes)", "sees": "Your public IP"},
 		{"name": "Globalping (can be turned off)", "why": "When a server keeps failing, asks test points in your country and abroad to try it too, to tell whether it's your network or the server. A few times a day at most, or when you press Check from outside", "sees": "Only that server's name or address, and your public IP"},
-		{"name": "GitHub", "why": "Checks once a day whether a newer version exists (can be turned off)", "sees": "Your public IP"},
+		{"name": "GitHub", "why": "Checks once a day whether a newer version exists (can be turned off), and downloads it only when you press Download and install", "sees": "Your public IP"},
 		{"name": "M-Lab (only if you allow it)", "why": "Optional speed test; M-Lab publishes the results including your IP address as open data", "sees": "Your public IP — published"},
 		{"name": "Your alert services (only if you set them up)", "why": "Telegram, Discord, ntfy, email or webhook", "sees": "The alert text"},
 	}
