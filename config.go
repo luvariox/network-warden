@@ -240,6 +240,7 @@ type Config struct {
 	CountryOverride      string                  `json:"countryOverride,omitempty"`
 	HiddenAuto           []string                `json:"hiddenAuto,omitempty"` // auto targets the user removed
 	Firewall             FirewallCfg             `json:"firewall"`
+	DNSBlock             DNSBlockCfg             `json:"dnsBlock"`
 	Privacy              PrivacyCfg              `json:"privacy"`
 	Dashboard            DashboardCfg            `json:"dashboard"`
 	UpdateCheck          bool                    `json:"updateCheck"`
@@ -296,6 +297,7 @@ func defaultConfig() *Config {
 		Networks:    map[string]NetworkPrefs{},
 		Firewall:    FirewallCfg{Mode: "watch"},
 		UpdateCheck: true, OutsideChecks: true,
+		DNSBlock: DNSBlockCfg{Lists: append([]string{}, defaultBlockLists...), Allow: []string{}, Block: []string{}, Custom: []CustomList{}},
 	}
 	c.Groups, c.Targets = catalogue()
 	applyPreset(c, "balanced")

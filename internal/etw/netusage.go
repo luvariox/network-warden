@@ -1,56 +1,25 @@
-// Package etw counts network bytes per process and remote address using the
-// Windows "Microsoft-Windows-Kernel-Network" event provider (Event Tracing for
-// Windows). It needs administrator rights, so only the helper service runs it.
+// Package etw reads Windows' own event streams (Event Tracing for Windows) to
+// count network bytes per program and to see which program looked up which
+// name. It needs administrator rights, so only the helper service runs it.
 //
-// Only byte counts are kept: process id, remote address, bytes in and out.
-// Nothing about the content of the traffic is seen.
+// Only byte counts and looked-up names are kept: nothing about the content of
+// the traffic is seen.
 package etw
 
 import (
-	"errors"
 	"net"
-	"runtime"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"unsafe"
-
-	"golang.org/x/sys/windows"
-)
-
-var (
-	advapi             = windows.NewLazySystemDLL("advapi32.dll")
-	procStartTraceW    = advapi.NewProc("StartTraceW")
-	procControlTraceW  = advapi.NewProc("ControlTraceW")
-	procEnableTraceEx2 = advapi.NewProc("EnableTraceEx2")
-	procOpenTraceW     = advapi.NewProc("OpenTraceW")
-	procProcessTrace   = advapi.NewProc("ProcessTrace")
-	procCloseTrace     = advapi.NewProc("CloseTrace")
-	kernelNetworkGUID  = windows.GUID{Data1: 0x7DD42A49, Data2: 0x5329, Data3: 0x4832, Data4: [8]byte{0x8D, 0xFD, 0x43, 0xD9, 0x79, 0x15, 0x3A, 0x88}}
-	invalidTraceHandle = ^uint64(0)
-	errAlreadyRunning  = errors.New("already running")
-	callbackOnce       sync.Once
-	callbackPtr        uintptr
-	active             atomic.Pointer[Session]
 )
 
 const (
 	sessionName = "NetworkWarden-NetUsage"
-
-	wnodeFlagTracedGUID     = 0x00020000
-	eventTraceRealTimeMode  = 0x00000100
-	eventTraceControlStop   = 1
-	enableProvider          = 1
-	processTraceRealTime    = 0x00000100
-	processTraceEventRecord = 0x10000000
-	errAlreadyExists        = 183 // ERROR_ALREADY_EXISTS
-
 	keywordIPv4 = 0x10
 	keywordIPv6 = 0x20
-
-	propsSize   = 120 // EVENT_TRACE_PROPERTIES
-	logfileSize = 448 // EVENT_TRACE_LOGFILEW on 64-bit Windows
 )
+
+var active atomic.Pointer[Session]
 
 // Key identifies a flow bucket: a process and the remote address.
 type Key struct {
@@ -63,17 +32,13 @@ type Bytes struct{ In, Out uint64 }
 
 // Session is a running capture.
 type Session struct {
-	handle   uint64 // session (controller) handle
-	trace    uint64 // consumer handle
-	props    []byte
+	t        *trace
 	mu       sync.Mutex
 	counts   map[Key]*Bytes
 	maxKeys  int
 	overflow map[uint32]*Bytes // per process once the table is full
 	local    atomic.Pointer[map[[16]byte]bool]
 	events   atomic.Uint64
-	done     chan struct{}
-	stopOnce sync.Once
 }
 
 // SetLocalAddrs tells the session which addresses belong to this PC, so the
@@ -93,90 +58,26 @@ func (s *Session) SetLocalAddrs(ips []net.IP) {
 // Start begins counting. Any leftover session with the same name (from a
 // crash) is stopped first.
 func Start(maxKeys int) (*Session, error) {
-	if active.Load() != nil {
-		return nil, errAlreadyRunning
-	}
-	if err := procStartTraceW.Find(); err != nil {
-		return nil, err
-	}
-	stopByName()
-	s := &Session{counts: map[Key]*Bytes{}, overflow: map[uint32]*Bytes{}, maxKeys: maxKeys, done: make(chan struct{})}
+	s := &Session{counts: map[Key]*Bytes{}, overflow: map[uint32]*Bytes{}, maxKeys: maxKeys}
 	if s.maxKeys <= 0 {
 		s.maxKeys = 50000
 	}
-	s.props = newProps()
-	name, _ := windows.UTF16PtrFromString(sessionName)
-	r, _, _ := procStartTraceW.Call(uintptr(unsafe.Pointer(&s.handle)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&s.props[0])))
-	if r != 0 {
-		return nil, syscall.Errno(r)
+	if !active.CompareAndSwap(nil, s) {
+		return nil, errAlreadyRunning
 	}
-	r, _, _ = procEnableTraceEx2.Call(uintptr(s.handle), uintptr(unsafe.Pointer(&kernelNetworkGUID)), enableProvider,
-		4 /* information */, keywordIPv4|keywordIPv6, 0, 0, 0)
-	if r != 0 {
-		s.stopSession()
-		return nil, syscall.Errno(r)
+	t, err := startTrace(sessionName, kernelNetworkGUID, 4, keywordIPv4|keywordIPv6)
+	if err != nil {
+		active.CompareAndSwap(s, nil)
+		return nil, err
 	}
-	callbackOnce.Do(func() { callbackPtr = syscall.NewCallback(onEvent) })
-	logfile := make([]byte, logfileSize)
-	*(*uintptr)(unsafe.Pointer(&logfile[8])) = uintptr(unsafe.Pointer(name))                  // LoggerName
-	*(*uint32)(unsafe.Pointer(&logfile[28])) = processTraceRealTime | processTraceEventRecord // ProcessTraceMode
-	*(*uintptr)(unsafe.Pointer(&logfile[424])) = callbackPtr                                  // EventRecordCallback
-	r, _, _ = procOpenTraceW.Call(uintptr(unsafe.Pointer(&logfile[0])))
-	s.trace = uint64(r)
-	if s.trace == invalidTraceHandle {
-		s.stopSession()
-		return nil, errors.New("OpenTrace failed")
-	}
-	active.Store(s)
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		h := s.trace
-		procProcessTrace.Call(uintptr(unsafe.Pointer(&h)), 1, 0, 0) // blocks until the session stops
-		close(s.done)
-	}()
-	runtime.KeepAlive(name)
+	s.t = t
 	return s, nil
-}
-
-func newProps() []byte {
-	nameLen := (len(sessionName) + 1) * 2
-	b := make([]byte, propsSize+nameLen)
-	put32 := func(off int, v uint32) { *(*uint32)(unsafe.Pointer(&b[off])) = v }
-	put32(0, uint32(len(b)))       // Wnode.BufferSize
-	put32(40, 1)                   // Wnode.ClientContext: QueryPerformanceCounter
-	put32(44, wnodeFlagTracedGUID) // Wnode.Flags
-	put32(48, 64)                  // BufferSize (KB)
-	put32(52, 8)                   // MinimumBuffers
-	put32(56, 64)                  // MaximumBuffers
-	put32(64, eventTraceRealTimeMode)
-	put32(68, 1)          // FlushTimer (s)
-	put32(116, propsSize) // LoggerNameOffset
-	g, _ := windows.GenerateGUID()
-	*(*windows.GUID)(unsafe.Pointer(&b[24])) = g // Wnode.Guid
-	return b
-}
-
-func stopByName() {
-	props := newProps()
-	name, _ := windows.UTF16PtrFromString(sessionName)
-	procControlTraceW.Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&props[0])), eventTraceControlStop)
-}
-
-func (s *Session) stopSession() {
-	procControlTraceW.Call(uintptr(s.handle), 0, uintptr(unsafe.Pointer(&s.props[0])), eventTraceControlStop)
 }
 
 // Stop ends the capture and waits for the reader to finish.
 func (s *Session) Stop() {
-	s.stopOnce.Do(func() {
-		s.stopSession()
-		if s.trace != 0 && s.trace != invalidTraceHandle {
-			procCloseTrace.Call(uintptr(s.trace))
-		}
-		<-s.done
-		active.CompareAndSwap(s, nil)
-	})
+	s.t.stop()
+	active.CompareAndSwap(s, nil)
 }
 
 // PIDs lists the processes seen since the last Drain.
@@ -220,7 +121,10 @@ func (s *Session) Drain() (map[Key]Bytes, uint64) {
 
 // eventRecord mirrors the parts of EVENT_RECORD that are read.
 type eventRecord struct {
-	_              [40]byte
+	_              [12]byte
+	ProcessID      uint32 // EventHeader.ProcessId
+	_              [8]byte
+	Provider       guid   // EventHeader.ProviderId
 	ID             uint16 // EventHeader.EventDescriptor.Id
 	_              [44]byte
 	UserDataLength uint16
@@ -239,22 +143,21 @@ var eventKinds = map[uint16]struct {
 	58: {true, false}, 59: {true, true}, // UDP IPv6
 }
 
-func onEvent(rec *eventRecord) uintptr {
+func onNetEvent(rec *eventRecord) {
 	s := active.Load()
-	if s == nil || rec == nil {
-		return 0
+	if s == nil {
+		return
 	}
 	kind, ok := eventKinds[rec.ID]
 	if !ok || rec.UserData == 0 {
-		return 0
+		return
 	}
 	data := unsafe.Slice((*byte)(unsafe.Pointer(rec.UserData)), rec.UserDataLength)
 	pid, size, remote, ok := parsePayload(data, kind.v6, s.local.Load())
 	if !ok {
-		return 0
+		return
 	}
 	s.add(Key{PID: pid, IP: remote}, size, kind.recv)
-	return 0
 }
 
 // parsePayload reads PID, size and the two addresses (all event layouts start

@@ -759,6 +759,7 @@ func (e *Engine) housekeeping() {
 		e.every("outside", cfg.OutsideChecks, time.Minute, 3*time.Minute, e.autoOutsideChecks)
 		e.every("appusage", c.AppUsage, 15*time.Second, 20*time.Second, e.pollAppUsage)
 		e.every("unusualuse", c.AppUsage, time.Hour, 15*time.Minute, e.checkUnusualUsage)
+		e.every("dnsblock", true, time.Minute, 30*time.Second, e.pollDNSBlock)
 		e.every("weekly", cfg.Notify.WeeklySum, time.Hour, 10*time.Minute, e.maybeWeeklySummary)
 		e.every("dailycsv", cfg.DailyCSV, time.Hour, 15*time.Minute, e.maybeDailyCSV)
 		e.lanTick(cfg)

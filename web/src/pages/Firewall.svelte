@@ -118,12 +118,12 @@
       </div>
     {:else}
       {#if helper.installed}<p><span class="pill warn">Installed but not running</span> <small class="muted">{helper.error}</small></p>{/if}
-      <p>Blocking apps and closing connections needs administrator rights. Network Warden itself never runs as administrator. Instead, a small helper service is installed once:</p>
+      <p>Blocking apps, closing connections, counting data per app and blocking ads need administrator rights. Network Warden itself never runs as administrator. Instead, a small helper service is installed once:</p>
       <ul>
         <li>Windows asks you to approve it (one time).</li>
-        <li>It only does firewall actions, and only for your account.</li>
+        <li>It only takes orders from your account: firewall rules, data counts per app (Data usage page) and DNS blocking (Blocking page).</li>
         <li>It never changes anything by itself. Every rule it creates is listed here and can be removed.</li>
-        <li>Uninstalling it removes every rule it made.</li>
+        <li>Uninstalling it removes every rule it made and puts your DNS setting back.</li>
       </ul>
       <button class="primary" onclick={install} disabled={!!busy}>{helper.installed ? 'Repair helper' : 'Install firewall helper'}</button>
     {/if}

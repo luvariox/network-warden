@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/luvariox/network-warden/internal/dnsfilter"
 	"github.com/luvariox/network-warden/internal/win"
 )
 
@@ -32,6 +33,7 @@ type state struct {
 	Strict     bool              `json:"strict"`
 	PrevPolicy map[string]string `json:"prevPolicy,omitempty"` // profile -> DefaultOutboundAction before strict mode
 	RevertAt   int64             `json:"revertAt,omitempty"`   // strict mode applied, waiting for "confirm"
+	DNS        dnsState          `json:"dns"`                  // DNS blocking
 }
 
 type server struct {
@@ -214,6 +216,65 @@ func (s *server) handle(req Request) Response {
 		resp.Usage, resp.Events = u, n
 	case "list":
 		resp.Rules = s.st.Rules
+	case "dns-status":
+		resp.DNS = s.dnsStatus()
+	case "dns-stats":
+		resp.DNSStats = dnsDrain()
+	case "dns-check":
+		name := dnsfilter.Normalize(req.Name)
+		if name == "" {
+			return fail(errors.New("enter a website name like ads.example.com"))
+		}
+		resp.Blocked, resp.List = dnsb.rules.Load().Match(name)
+	case "dns-config":
+		if err := validDNSConfig(req.DNSConfig); err != nil {
+			return fail(err)
+		}
+		log.Printf("dns-config: %d lists, %d allowed, %d blocked", len(req.DNSConfig.Lists), len(req.DNSConfig.Allow), len(req.DNSConfig.Block))
+		s.st.DNS.Config = *req.DNSConfig
+		s.save()
+		removeOldLists(s.st.DNS.Config)
+		buildRules(s.st.DNS.Config, nil)
+		if s.st.DNS.Enabled { // lists are only downloaded while blocking is on
+			go refreshLists(s.st.DNS.Config, false)
+		}
+		resp.DNS = s.dnsStatus()
+	case "dns-update":
+		if !s.st.DNS.Enabled {
+			return fail(errors.New("turn DNS blocking on first"))
+		}
+		go refreshLists(s.st.DNS.Config, true)
+		resp.DNS = s.dnsStatus()
+	case "dns-on":
+		dnsb.mu.Lock()
+		dnsb.lastErr = ""
+		dnsb.mu.Unlock()
+		if err := s.dnsOn(); err != nil {
+			return fail(err)
+		}
+		resp.DNS = s.dnsStatus()
+	case "dns-off":
+		if err := s.dnsOff(false); err != nil {
+			return fail(fmt.Errorf("blocking is off, but a DNS setting couldn't be put back: %v", err))
+		}
+		dnsb.mu.Lock()
+		dnsb.lastErr = ""
+		dnsb.mu.Unlock()
+		resp.DNS = s.dnsStatus()
+	case "dns-pause":
+		if req.PauseSec < 0 || req.PauseSec > 24*3600 {
+			return fail(errors.New("invalid pause"))
+		}
+		until := int64(0)
+		if req.PauseSec > 0 {
+			until = time.Now().Add(time.Duration(req.PauseSec) * time.Second).UnixMilli()
+		}
+		log.Printf("dns-pause %ds", req.PauseSec)
+		s.st.DNS.PausedUntil = until
+		dnsb.paused.Store(until)
+		s.save()
+		flushDNSCache()
+		resp.DNS = s.dnsStatus()
 	case "close-tcp":
 		if net.ParseIP(req.LocalIP) == nil || net.ParseIP(req.RemoteIP) == nil || req.LocalPort <= 0 || req.LocalPort > 65535 || req.RemotePort <= 0 || req.RemotePort > 65535 {
 			return fail(errors.New("invalid connection"))
@@ -482,7 +543,7 @@ func (s *server) serve(l net.Listener) {
 			if json.Unmarshal(line, &req) != nil {
 				resp = Response{Error: "bad request"}
 			} else {
-				if req.Cmd != "version" && req.Cmd != "list" && req.Cmd != "net-usage" {
+				if req.Cmd != "version" && req.Cmd != "list" && req.Cmd != "net-usage" && !strings.HasPrefix(req.Cmd, "dns-") {
 					log.Printf("request: %s", req.Cmd)
 				}
 				resp = s.handle(req)
@@ -512,6 +573,11 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 		return true, 1
 	}
 	go s.serve(l)
+	go func() {
+		s.mu.Lock()
+		s.dnsStart()
+		s.mu.Unlock()
+	}()
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
@@ -520,6 +586,7 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 		select {
 		case <-tick.C:
 			s.expire()
+			go s.dnsTick()
 		case c := <-req:
 			switch c.Cmd {
 			case svc.Interrogate:
@@ -528,6 +595,9 @@ func (h *service) Execute(args []string, req <-chan svc.ChangeRequest, status ch
 				status <- svc.Status{State: svc.StopPending}
 				l.Close()
 				stopNetUsage()
+				s.mu.Lock()
+				s.dnsOff(true) // Windows' own DNS settings come back while the helper isn't running
+				s.mu.Unlock()
 				log.Printf("helper stopping")
 				return false, 0
 			}
@@ -696,6 +766,14 @@ func uninstall() error {
 		}
 		s.Close()
 	}
+	// DNS settings the service couldn't put back (e.g. it wasn't running)
+	left := &server{}
+	left.load()
+	if len(left.st.DNS.Saved) > 0 {
+		left.restoreAdapters()
+	}
+	left.st.DNS.Enabled = false
+	left.save()
 	time.Sleep(time.Second)
 	if err != nil {
 		return err // keep the log and state so the problem can be looked at

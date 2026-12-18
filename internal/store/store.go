@@ -116,6 +116,8 @@ CREATE INDEX IF NOT EXISTS dns_log_t ON dns_log(t);
 CREATE TABLE IF NOT EXISTS conn_log(id INTEGER PRIMARY KEY, t INTEGER, app TEXT, remote TEXT, port INTEGER, proto TEXT, host TEXT, org TEXT, cc TEXT);
 CREATE INDEX IF NOT EXISTS conn_log_t ON conn_log(t);
 CREATE TABLE IF NOT EXISTS app_usage(net TEXT, app TEXT, class TEXT, t INTEGER, rx INTEGER, tx INTEGER, PRIMARY KEY(t, net, app, class)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dnsblock_hits(t INTEGER, name TEXT, app TEXT, list TEXT, n INTEGER, PRIMARY KEY(t, name, app, list)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dnsblock_days(t INTEGER PRIMARY KEY, queries INTEGER, blocked INTEGER);
 CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, t INTEGER, channel TEXT, data TEXT, tries INTEGER DEFAULT 0, last_error TEXT);
 `
 
@@ -493,6 +495,8 @@ func (s *Store) Cleanup(minuteDays, hourDays, eventDays, dnsDays int) error {
 		{`DELETE FROM speedtests WHERE t < ?`, eventDays, true},
 		{`DELETE FROM notes WHERE t < ?`, eventDays, true},
 		{`DELETE FROM dns_log WHERE t < ?`, dnsDays, true},
+		{`DELETE FROM dnsblock_hits WHERE t < ?`, dnsDays, false},
+		{`DELETE FROM dnsblock_days WHERE t < ?`, hourDays, false},
 		{`DELETE FROM conn_log WHERE t < ?`, dnsDays, true},
 	}
 	for _, st := range stmts {

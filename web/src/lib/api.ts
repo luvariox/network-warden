@@ -154,3 +154,39 @@ export interface AppUsageView {
   ranges?: string
   lastAt?: number
 }
+
+// ---- DNS blocking on this PC (needs the helper) ----
+export interface DNSListStatus { id: string; name: string; rules: number; updated?: number; error?: string }
+export interface DNSStatus {
+  enabled: boolean
+  running: boolean
+  pausedUntil?: number
+  rules: number
+  lists: DNSListStatus[]
+  adapters: string[]
+  upstreams: string[]
+  fallback?: boolean
+  loading?: boolean
+  watching: boolean
+  error?: string
+  queries: number
+  blocked: number
+  conflict?: string
+}
+export interface CustomList { name: string; url: string; on: boolean }
+export interface DNSBlockCfg { lists: string[]; custom: CustomList[]; allow: string[]; block: string[] }
+export interface BlockListInfo { id: string; name: string; desc: string; category: 'ads' | 'security' | 'content'; url: string; source: string; size: string }
+export interface BlockedName { name: string; list: string; n: number }
+export interface BlockingApp { app: string; name: string; n: number; names: BlockedName[] }
+export interface BlockingView {
+  available: boolean
+  reason?: 'needs-helper' | 'helper-stopped' | 'helper-old'
+  status: DNSStatus | null
+  config: DNSBlockCfg
+  catalogue: BlockListInfo[]
+  queries: number
+  blocked: number
+  days: [number, number, number][]
+  top: BlockedName[]
+  apps: BlockingApp[]
+}

@@ -28,16 +28,19 @@ const (
 
 // Request is one command sent to the helper.
 type Request struct {
-	Cmd        string   `json:"cmd"` // version | close-tcp | block-app | allow-app | remove-rule | list | strict-on | confirm | strict-off | restore | net-usage
-	Path       string   `json:"path,omitempty"`
-	Minutes    int      `json:"minutes,omitempty"` // block duration; 0 = permanent
-	Rule       string   `json:"rule,omitempty"`
-	LocalIP    string   `json:"localIp,omitempty"`
-	LocalPort  int      `json:"localPort,omitempty"`
-	RemoteIP   string   `json:"remoteIp,omitempty"`
-	RemotePort int      `json:"remotePort,omitempty"`
-	Allow      []string `json:"allow,omitempty"`     // strict-on: programs to allow
-	RevertSec  int      `json:"revertSec,omitempty"` // strict-on: undo unless confirmed in time
+	Cmd        string     `json:"cmd"` // version | close-tcp | block-app | allow-app | remove-rule | list | strict-on | confirm | strict-off | restore | net-usage | dns-status | dns-stats | dns-check | dns-config | dns-update | dns-on | dns-off | dns-pause
+	Path       string     `json:"path,omitempty"`
+	Minutes    int        `json:"minutes,omitempty"` // block duration; 0 = permanent
+	Rule       string     `json:"rule,omitempty"`
+	LocalIP    string     `json:"localIp,omitempty"`
+	LocalPort  int        `json:"localPort,omitempty"`
+	RemoteIP   string     `json:"remoteIp,omitempty"`
+	RemotePort int        `json:"remotePort,omitempty"`
+	Allow      []string   `json:"allow,omitempty"`     // strict-on: programs to allow
+	RevertSec  int        `json:"revertSec,omitempty"` // strict-on: undo unless confirmed in time
+	DNSConfig  *DNSConfig `json:"dnsConfig,omitempty"` // dns-config
+	PauseSec   int        `json:"pauseSec,omitempty"`  // dns-pause: 0 = resume
+	Name       string     `json:"name,omitempty"`      // dns-check
 }
 
 // Rule is a firewall rule created by Network Warden.
@@ -60,6 +63,10 @@ type Response struct {
 	PendingRevert int64        `json:"pendingRevert,omitempty"` // unix ms when strict mode reverts unless confirmed
 	Usage         []UsageEntry `json:"usage,omitempty"`         // net-usage: bytes per program and remote address since the last call
 	Events        uint64       `json:"events,omitempty"`        // net-usage: network events counted
+	DNS           *DNSStatus   `json:"dns,omitempty"`
+	DNSStats      *DNSStats    `json:"dnsStats,omitempty"`
+	Blocked       bool         `json:"blocked,omitempty"` // dns-check
+	List          string       `json:"list,omitempty"`    // dns-check: the list that blocks it
 }
 
 // Call sends one request to the helper.

@@ -8,8 +8,24 @@ import (
 	"unsafe"
 )
 
+func TestUTF16z(t *testing.T) {
+	b := []byte{'a', 0, 'd', 0, 's', 0, '.', 0, 'x', 0, 0, 0, 'z', 0}
+	if got := utf16z(b); got != "ads.x" {
+		t.Fatal(got)
+	}
+	if utf16z(nil) != "" || utf16z([]byte{'a'}) != "" {
+		t.Fatal("short input")
+	}
+}
+
 func TestEventRecordLayout(t *testing.T) {
 	var r eventRecord
+	if o := unsafe.Offsetof(r.ProcessID); o != 12 {
+		t.Errorf("process id at %d, want 12", o)
+	}
+	if o := unsafe.Offsetof(r.Provider); o != 24 {
+		t.Errorf("provider at %d, want 24", o)
+	}
 	if o := unsafe.Offsetof(r.ID); o != 40 {
 		t.Errorf("event id at %d, want 40", o)
 	}

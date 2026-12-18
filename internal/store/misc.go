@@ -265,3 +265,74 @@ func (s *Store) AppUsage(net string, since time.Time) ([]AppUsageRow, error) {
 	}
 	return out, rows.Err()
 }
+
+// BlockHit is how often a blocked name was asked for on one day.
+type BlockHit struct {
+	Day  int64  `json:"day"`
+	Name string `json:"name"`
+	App  string `json:"app"` // program path; "" when not known
+	List string `json:"list"`
+	N    int64  `json:"n"`
+}
+
+func dayStart(t time.Time) int64 {
+	y, m, d := t.Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, t.Location()).UnixMilli()
+}
+
+// AddBlockStats records DNS blocking counts for the day containing t.
+func (s *Store) AddBlockStats(t time.Time, queries, blocked int64, hits []BlockHit) error {
+	day := dayStart(t)
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO dnsblock_days(t, queries, blocked) VALUES(?,?,?)
+		ON CONFLICT(t) DO UPDATE SET queries=queries+excluded.queries, blocked=blocked+excluded.blocked`, day, queries, blocked); err != nil {
+		return err
+	}
+	for _, h := range hits {
+		if _, err := tx.Exec(`INSERT INTO dnsblock_hits(t, name, app, list, n) VALUES(?,?,?,?,?)
+			ON CONFLICT(t, name, app, list) DO UPDATE SET n=n+excluded.n`, day, h.Name, h.App, h.List, h.N); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// BlockDays lists queries and blocked lookups per day since a time.
+func (s *Store) BlockDays(since time.Time) ([][3]int64, error) {
+	rows, err := s.db.Query(`SELECT t, queries, blocked FROM dnsblock_days WHERE t >= ? ORDER BY t`, dayStart(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][3]int64
+	for rows.Next() {
+		var r [3]int64
+		if rows.Scan(&r[0], &r[1], &r[2]) == nil {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+// BlockHits sums blocked names per name, app and list since a time.
+func (s *Store) BlockHits(since time.Time) ([]BlockHit, error) {
+	rows, err := s.db.Query(`SELECT name, app, list, SUM(n) FROM dnsblock_hits WHERE t >= ? GROUP BY name, app, list`, dayStart(since))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BlockHit
+	for rows.Next() {
+		var h BlockHit
+		if rows.Scan(&h.Name, &h.App, &h.List, &h.N) == nil {
+			out = append(out, h)
+		}
+	}
+	return out, rows.Err()
+}

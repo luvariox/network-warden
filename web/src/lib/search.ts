@@ -35,6 +35,7 @@ export const staticEntries: SearchEntry[] = [
   { kind: 'page', title: 'Speed test', where: 'Page', path: '/speed', keywords: 'bandwidth mbps download upload bufferbloat' },
   { kind: 'page', title: 'Reports', where: 'Page', path: '/reports', keywords: 'isp complaint evidence export pdf print csv zip' },
   { kind: 'page', title: 'Network', where: 'Page', path: '/network', keywords: 'wifi router lan devices ip dns' },
+  { kind: 'page', title: 'Blocking', where: 'Page', path: '/blocking', keywords: 'block ads adblock trackers malware phishing dns blocking pihole adguard adult gambling social media parental allow list whitelist blacklist' },
   { kind: 'page', title: 'Data usage', where: 'Page', path: '/usage', keywords: 'data usage per app bandwidth traffic download upload bdix isp cache international torrent which app' },
   { kind: 'page', title: 'Wi-Fi', where: 'Page', path: '/wifi', keywords: 'wifi wireless signal channel analyzer nearby networks congestion 2.4 5 ghz interference dbm' },
   { kind: 'page', title: 'Firewall', where: 'Page', path: '/firewall', keywords: 'block apps connections helper' },
