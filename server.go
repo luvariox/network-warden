@@ -777,6 +777,8 @@ func (e *Engine) Handler(port int) http.Handler {
 
 	e.registerLanRoutes(api, post)
 	e.registerFirewallRoutes(api, post)
+	e.registerFeedbackRoutes(api)
+	e.registerChangelogRoutes(api, post)
 	return mux
 }
 

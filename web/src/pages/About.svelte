@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { live, toasts } from '../lib/state.svelte'
+  import { live, router, toasts } from '../lib/state.svelte'
   import { get, post } from '../lib/api'
   import { mb } from '../lib/format'
 
@@ -35,7 +35,7 @@
     <div class="row" style="margin-top:12px">
       <button onclick={checkUpdate}>Check for updates</button>
       <a class="btn" href="https://github.com/luvariox/network-warden" target="_blank" rel="noopener">Project page</a>
-      <a class="btn" href="https://github.com/luvariox/network-warden/issues" target="_blank" rel="noopener">Report a problem</a>
+      <a class="btn" href="/feedback" onclick={(e) => { e.preventDefault(); router.go('/feedback') }}>Report a problem or send feedback</a>
     </div>
   </div>
   <div class="card">

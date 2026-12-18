@@ -13,6 +13,8 @@
   import Settings from './pages/Settings.svelte'
   import Setup from './pages/Setup.svelte'
   import About from './pages/About.svelte'
+  import Feedback from './pages/Feedback.svelte'
+  import WhatsNew from './pages/WhatsNew.svelte'
   import Login from './pages/Login.svelte'
   import { levelClass, levelLabel } from './lib/format'
   import SearchBox from './components/SearchBox.svelte'
@@ -28,6 +30,7 @@
     { path: '/network', label: 'Network', icon: '⌂' },
     { path: '/firewall', label: 'Firewall', icon: '⛨' },
     { path: '/settings', label: 'Settings', icon: '⚙' },
+    { path: '/feedback', label: 'Send feedback', icon: '✉' },
     { path: '/about', label: 'About & privacy', icon: 'ⓘ' },
   ]
 
@@ -39,6 +42,18 @@
     e.preventDefault()
     router.go(path)
   }
+
+  // one-time "updated" banner
+  let hideNew = $state(false)
+  async function seenNew() {
+    hideNew = true
+    try {
+      await post('/api/whatsnew/seen', {})
+    } catch {}
+  }
+  $effect(() => {
+    if (router.path === '/whats-new' && s?.whatsNew) seenNew()
+  })
 
   async function togglePause() {
     try {
@@ -96,7 +111,7 @@
             <span class="spacer"></span>
             <button class="small" onclick={togglePause}>{s.paused ? 'Resume' : 'Pause'}</button>
           </div>
-          <small class="muted">v{s.version}</small>
+          <small class="muted">v{s.version} · <a href="/whats-new" onclick={(e) => link(e, '/whats-new')}>What's new</a></small>
         {/if}
         <select aria-label="Theme" value={theme.mode} onchange={(e) => theme.set((e.target as HTMLSelectElement).value as any)}>
           <option value="system">Theme: system</option>
@@ -106,6 +121,13 @@
       </div>
     </aside>
     <main>
+      {#if s?.whatsNew && !hideNew && router.path !== '/whats-new'}
+        <div class="banner info whatsnew" role="status">
+          <span>Network Warden was updated to <b>{s.whatsNew}</b>.</span>
+          <a class="btn small" href="/whats-new" onclick={(e) => { seenNew(); link(e, '/whats-new') }}>See what's new</a>
+          <button class="small ghost" onclick={seenNew}>Dismiss</button>
+        </div>
+      {/if}
       {#if live.error}
         <div class="banner bad" style="margin-bottom:16px">{live.error}</div>
       {/if}
@@ -131,6 +153,10 @@
         <Firewall />
       {:else if router.path === '/settings'}
         <Settings />
+      {:else if router.path === '/whats-new'}
+        <WhatsNew />
+      {:else if router.path === '/feedback'}
+        <Feedback />
       {:else if router.path === '/about'}
         <About />
       {:else}
@@ -157,7 +183,7 @@
 </div>
 
 <style>
-  .layout { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
   aside { background: var(--panel); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100vh; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: var(--text); padding: 4px 6px; }
   .brand:hover { text-decoration: none; }
@@ -171,6 +197,8 @@
   .palette-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 90; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
   .palette { width: min(560px, 92vw); display: flex; flex-direction: column; gap: 6px; }
   .palette small { color: #fff; opacity: 0.85; text-align: center; }
+  .whatsnew { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .whatsnew span { flex: 1; }
   .icon { width: 18px; text-align: center; opacity: 0.8; }
   .foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
   .status { font-size: 13px; }

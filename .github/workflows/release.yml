@@ -13,6 +13,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check the changelog has this version
+        shell: pwsh
+        run: ./.github/scripts/release-notes.ps1 -Tag "${{ github.ref_name }}" -Out release-notes.md
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -44,5 +48,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
+          ./.github/scripts/release-notes.ps1 -Tag $tag -Out release-notes.md
           $pre = if ($tag -match '-') { '--prerelease' } else { '' }
-          gh release create $tag NetworkWarden.exe SHA256SUMS.txt --title "Network Warden $tag" --notes-file docs/release-notes.md $pre
+          gh release create $tag NetworkWarden.exe SHA256SUMS.txt --title "Network Warden $tag" --notes-file release-notes.md $pre

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"net/http"
 	"os"
@@ -29,16 +30,37 @@ func init() {
 	runtime.LockOSThread()
 }
 
-func singleInstance() bool {
-	name, _ := windows.UTF16PtrFromString(`Local\NetworkWardenSingleInstance`)
-	h, err := windows.CreateMutex(nil, false, name)
+// singleInstance allows one running copy per data folder: a second start of the
+// same copy just opens its dashboard, while a portable copy elsewhere can run.
+func singleInstance(dataDir string, defaultDir bool) bool {
+	// 2.0.0-beta.1 used one name for every copy; it always used the default folder
+	if defaultDir {
+		legacy, _ := windows.UTF16PtrFromString(`Local\NetworkWardenSingleInstance`)
+		if h, err := windows.OpenMutex(windows.SYNCHRONIZE, false, legacy); err == nil {
+			windows.CloseHandle(h)
+			return false
+		}
+	}
+	return claimMutex(instanceName(dataDir))
+}
+
+func instanceName(dataDir string) string {
+	f := fnv.New32a()
+	f.Write([]byte(strings.ToLower(filepath.Clean(dataDir))))
+	return fmt.Sprintf(`Local\NetworkWardenSingleInstance-%08x`, f.Sum32())
+}
+
+// claimMutex holds a named mutex for the life of the process (false if taken).
+func claimMutex(name string) bool {
+	p, _ := windows.UTF16PtrFromString(name)
+	h, err := windows.CreateMutex(nil, false, p)
 	if err == windows.ERROR_ALREADY_EXISTS {
 		if h != 0 {
 			windows.CloseHandle(h)
 		}
 		return false
 	}
-	return true
+	return err == nil
 }
 
 func main() {
@@ -66,7 +88,7 @@ func main() {
 	cfg, firstRun, migrated := loadOrMigrateConfig(cfgPath, base)
 	url := fmt.Sprintf("http://127.0.0.1:%d/", cfg.DashboardPort)
 
-	if !singleInstance() {
+	if !singleInstance(dataDir, base == filepath.Join(os.Getenv("LOCALAPPDATA"), "NetworkWarden")) {
 		win.OpenURL(url)
 		return
 	}

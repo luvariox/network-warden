@@ -101,3 +101,17 @@ export function fromLocalInput(v: string): number {
 export const layerNames: Record<string, string> = {
   link: 'This PC', lan: 'Router & Wi-Fi', wifi: 'Wi-Fi', isp: 'ISP', edge: 'Upstream', dns: 'DNS', web: 'Websites', region: 'International', app: 'Apps', game: 'Games', other: 'Other', device: 'Devices', security: 'Security',
 }
+
+// Splits "plain **bold** and `code`" into parts for safe rendering (no HTML).
+export function inlineParts(s: string): { text: string; bold?: boolean; code?: boolean }[] {
+  const out: { text: string; bold?: boolean; code?: boolean }[] = []
+  const re = /\*\*(.+?)\*\*|`([^`]+)`/g
+  let last = 0
+  for (let m; (m = re.exec(s)); ) {
+    if (m.index > last) out.push({ text: s.slice(last, m.index) })
+    out.push(m[1] !== undefined ? { text: m[1], bold: true } : { text: m[2], code: true })
+    last = re.lastIndex
+  }
+  if (last < s.length) out.push({ text: s.slice(last) })
+  return out
+}

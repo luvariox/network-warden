@@ -93,7 +93,7 @@ export interface NetworkPrefs { name?: string; kind: string; watch: boolean; rou
 export interface RouterPref { type: string; address: string; username: string; password?: string; insecureTLS: boolean; siteId?: string; clientId?: string; syslog: boolean }
 export interface State {
   version: string; now: number; started: number; paused: boolean; setupDone: boolean; preset: string; diag: Diagnosis; net: NetState; adapter: Adapter
-  checks: Checks; groups: GroupView[]; targets: TargetView[]; apps: AppState[] | null; speed: SpeedView; usage: Usage; events: EventT[]; update?: { available: boolean; latest?: string; url?: string }
+  checks: Checks; groups: GroupView[]; targets: TargetView[]; apps: AppState[] | null; speed: SpeedView; usage: Usage; events: EventT[]; update?: { available: boolean; latest?: string; url?: string }; whatsNew?: string
   memMB: number; dbMB: number; droppedWrites: number; lan?: LanView | null; netPrefs: NetworkPrefs; activeIssues: { key: string; level: string; title: string; since: number; eventId: number }[] | null
   helper: { installed: boolean; running: boolean; version?: string; error?: string; strict: boolean; pendingRevert?: number }
 }

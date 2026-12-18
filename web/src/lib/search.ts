@@ -37,6 +37,8 @@ export const staticEntries: SearchEntry[] = [
   { kind: 'page', title: 'Network', where: 'Page', path: '/network', keywords: 'wifi router lan devices ip dns' },
   { kind: 'page', title: 'Firewall', where: 'Page', path: '/firewall', keywords: 'block apps connections helper' },
   { kind: 'page', title: 'Settings', where: 'Page', path: '/settings', keywords: 'options preferences configure' },
+  { kind: 'page', title: "What's new", where: 'Page', path: '/whats-new', keywords: 'changelog changes update version release notes history' },
+  { kind: 'page', title: 'Send feedback', where: 'Page', path: '/feedback', keywords: 'bug report problem idea suggestion request github issue contact help' },
   { kind: 'page', title: 'About & privacy', where: 'Page', path: '/about', keywords: 'version privacy data what is sent licence' },
   { kind: 'page', title: 'Setup wizard', where: 'Page', path: '/setup', keywords: 'first run start over onboarding' },
 

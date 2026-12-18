@@ -1,0 +1,17 @@
+name: General feedback
+description: Anything else — what you like, what's confusing, what's missing
+title: "[Feedback] "
+labels: [feedback]
+body:
+  - type: textarea
+    id: feedback
+    attributes:
+      label: Your feedback
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: App information
+      description: Filled in automatically when you send this from inside Network Warden.
+      render: text

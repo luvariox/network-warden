@@ -445,3 +445,99 @@ func TestReportShowsConnection(t *testing.T) {
 		t.Error("privacy report should still name the ISP and explain what's hidden")
 	}
 }
+
+// Feedback info must describe the app without anything that identifies the user.
+func TestFeedbackInfoHasNoPersonalData(t *testing.T) {
+	e := newTestEngine(t)
+	e.mu.Lock()
+	e.net.Key, e.net.Name, e.net.PublicIP, e.net.SSID, e.net.ISP = "AS64500/aa", "Home Wi-Fi", "203.0.113.7", "MyWiFi", "ExampleNet"
+	e.adapter.Kind, e.adapter.Gateway = "Wi-Fi", "192.168.1.1"
+	e.mu.Unlock()
+	info := e.feedbackInfo()
+	for _, want := range []string{"Network Warden " + appVersion, "build", "Connection: Wi-Fi", "Firewall helper:"} {
+		if !strings.Contains(info, want) {
+			t.Errorf("info lacks %q:\n%s", want, info)
+		}
+	}
+	for _, leak := range []string{"203.0.113.7", "192.168.1.1", "MyWiFi", "Home Wi-Fi", "ExampleNet"} {
+		if strings.Contains(info, leak) {
+			t.Errorf("info leaks %q", leak)
+		}
+	}
+}
+
+func TestChangelog(t *testing.T) {
+	vs := parseChangelog(changelogMD)
+	if len(vs) < 2 {
+		t.Fatalf("parsed %d versions", len(vs))
+	}
+	found := false
+	for _, v := range vs {
+		if v.Version == appVersion {
+			found = true
+		}
+		n := 0
+		for _, g := range v.Groups {
+			n += len(g.Items)
+			if g.Title == "" {
+				t.Errorf("%s: group without a title", v.Version)
+			}
+		}
+		if n == 0 || v.Date == "" {
+			t.Errorf("%s: no items or no date", v.Version)
+		}
+	}
+	if !found {
+		t.Errorf("CHANGELOG.md has no section for the current version %s", appVersion)
+	}
+	// wrapped items and the markdown subset
+	got := parseChangelog("intro\n## 1.2 — today\n### Fixed\n- one\n  continued\n- two\n## 1.1 — x\n- loose\n")
+	if len(got) != 2 || got[0].Groups[0].Items[0] != "one continued" || got[0].Groups[0].Items[1] != "two" || got[1].Groups[0].Title != "Changes" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestWhatsNewOnlyAfterAnUpdate(t *testing.T) {
+	e := newTestEngine(t)
+	if v := e.whatsNew(); v != "" {
+		t.Fatal("fresh install should show nothing, got", v)
+	}
+	if v := e.whatsNew(); v != "" {
+		t.Fatal("same version again should show nothing, got", v)
+	}
+	e.store.SetMeta("seen_version", "1.0.0") // as if updated from an older version
+	if v := e.whatsNew(); v != appVersion {
+		t.Fatal("after an update expected", appVersion, "got", v)
+	}
+	do := func() int {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:8642/api/whatsnew/seen", strings.NewReader("{}"))
+		r.RemoteAddr, r.Host = simBrowser, "127.0.0.1:8642"
+		r.Header.Set(csrfHeader, "1")
+		w := httptest.NewRecorder()
+		e.Handler(8642).ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := do(); c != 200 {
+		t.Fatal(c)
+	}
+	if v := e.whatsNew(); v != "" {
+		t.Fatal("dismissed banner came back:", v)
+	}
+}
+
+func TestOneCopyPerDataFolder(t *testing.T) {
+	a, b := instanceName(`C:\Users\x\AppData\Local\NetworkWarden\data`), instanceName(`c:\users\X\appdata\local\networkwarden\data\`)
+	if a != b {
+		t.Fatal("same folder, different spelling, must be the same copy:", a, b)
+	}
+	if a == instanceName(`D:\Portable\data`) {
+		t.Fatal("different folders must not block each other")
+	}
+	name := instanceName(t.TempDir())
+	if !claimMutex(name) {
+		t.Fatal("first claim failed")
+	}
+	if claimMutex(name) {
+		t.Fatal("second copy of the same folder was allowed")
+	}
+}

@@ -52,6 +52,7 @@ type StateView struct {
 	Usage     UsageView        `json:"usage"`
 	Events    []store.Event    `json:"events"`
 	Update    json.RawMessage  `json:"update,omitempty"`
+	WhatsNew  string           `json:"whatsNew,omitempty"` // version to announce after an update
 	Mem       uint64           `json:"memMB"`
 	DBSize    int64            `json:"dbMB"`
 	Dropped   int64            `json:"droppedWrites"`
@@ -163,6 +164,7 @@ func (e *Engine) State(withSpark bool) StateView {
 	if u := e.store.GetMeta("update"); u != "" {
 		v.Update = json.RawMessage(u)
 	}
+	v.WhatsNew = e.whatsNew()
 	v.DBSize = e.store.Size() >> 20
 	v.Dropped = e.store.Dropped()
 	v.Lan = e.lanView()

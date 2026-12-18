@@ -1,0 +1,28 @@
+name: Bug report
+description: Something doesn't work as it should
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't include passwords, router logins, webhook addresses or other secrets**. IP addresses are optional; leave them out if you prefer.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen again?
+      description: Steps, if you know them.
+      placeholder: "1. Open Settings → Alerts\n2. …"
+  - type: textarea
+    id: info
+    attributes:
+      label: App information
+      description: Filled in automatically when you report from inside Network Warden (Help → Send feedback).
+      render: text

@@ -71,3 +71,11 @@ describe('search', () => {
     for (const e of staticEntries) expect(e.path.startsWith('/')).toBe(true)
   })
 })
+
+import { inlineParts } from './format'
+describe('inlineParts', () => {
+  it('splits bold and code without HTML', () => {
+    expect(inlineParts('a **b** `c` <i>')).toEqual([{ text: 'a ' }, { text: 'b', bold: true }, { text: ' ' }, { text: 'c', code: true }, { text: ' <i>' }])
+    expect(inlineParts('plain')).toEqual([{ text: 'plain' }])
+  })
+})

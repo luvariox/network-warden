@@ -1,0 +1,23 @@
+name: Idea or feature request
+description: Suggest something new or a better way to do something
+title: "[Idea] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: What would you like Network Warden to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help?
+      description: The problem it solves for you, or how you'd use it.
+  - type: textarea
+    id: info
+    attributes:
+      label: App information
+      description: Filled in automatically when you send this from inside Network Warden.
+      render: text

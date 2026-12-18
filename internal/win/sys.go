@@ -57,6 +57,10 @@ func SetAutostart(name string, on bool, args string) error {
 	}
 	defer k.Close()
 	if !on {
+		// only remove our own entry: another copy (e.g. portable) may own it
+		if !AutostartEnabled(name) {
+			return nil
+		}
 		if err := k.DeleteValue(name); err != nil && err != registry.ErrNotExist {
 			return err
 		}
