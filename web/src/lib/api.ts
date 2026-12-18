@@ -65,7 +65,7 @@ export interface GroupView extends Group { layer: LayerStatus }
 export interface Diagnosis { level: Level; headline: string; detail: string; where: string; also: string[] | null; layers: LayerStatus[]; link: LayerStatus; boosted: boolean }
 export interface WiFi {
   present: boolean; connected: boolean; locationBlocked: boolean; interface: string; ssid: string; bssid: string; signalPct: number; rssi: number
-  channel: number; bandGHz: number; phy: string; rxMbps: number; txMbps: number; security: string; neighbours?: { ssid: string; bssid: string; rssi: number; channel: number; bandGHz: number }[]
+  channel: number; bandGHz: number; phy: string; rxMbps: number; txMbps: number; security: string; widthMHz?: number; center?: number; neighbours?: WiFiAP[]
 }
 export interface NetState {
   key: string; name: string; autoName: string; kind: string; isp: string; asn: string; asName: string; country: string; countryName: string
@@ -92,6 +92,14 @@ export interface SpeedResult {
 export interface SpeedView { running: boolean; progress: SpeedProgress; last?: SpeedResult; monthMB: number; capMB: number; estimateMB: Record<string, number>; metered: string }
 export interface Usage { thisHourMB: number; lastHourMB: number; todayMB: number; monthMB: number; byCategoryTodayMB: Record<string, number>; estimateMBPerHour: number }
 export interface PCFinding { id: string; level: string; title: string; detail: string }
+export interface WiFiAP { ssid: string; bssid: string; rssi: number; signalPct: number; channel: number; bandGHz: number; widthMHz: number; center?: number; phy?: string; secured: boolean; mine?: boolean }
+export interface ChannelLoad { channel: number; load: number; networks: number; dfs?: boolean; yours?: boolean }
+export interface BandAnalysis { bandGHz: number; channels: ChannelLoad[]; networks: number; current?: number; currentLoad?: number; best?: number; bestLoad: number; advice?: string }
+export interface WiFiSample { t: number; signal: number; rssi: number; rx: number; tx: number; ch: number; band: number; roamed?: boolean }
+export interface WiFiPage {
+  info: WiFi; location: { global: string; desktopApps: string }
+  analysis: { bands: BandAnalysis[]; tips?: string[] }; history: WiFiSample[]; scanAt?: number; scanError?: string
+}
 export interface Checks { wifi: WiFi; location: { global: string; desktopApps: string }; wifiCrowding?: string; thisPc: PCFinding[] | null; ipv6Parity?: string }
 export interface NetworkPrefs { name?: string; kind: string; watch: boolean; routerAccess: boolean; router: RouterPref; plan: ISPPlan }
 export interface ISPPlan {

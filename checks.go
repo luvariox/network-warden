@@ -129,26 +129,17 @@ func (e *Engine) checkWiFi() {
 	loc := win.ReadLocationConsent()
 	crowd := ""
 	if w.Connected && !w.LocationBlocked && w.Channel > 0 {
-		same, strong := 0, 0
-		for _, n := range w.Neighbours {
-			if n.Channel == w.Channel || (w.BandGHz == 2.4 && absInt(n.Channel-w.Channel) < 5 && n.BandGHz == 2.4) {
-				same++
-				if n.RSSI > -70 {
-					strong++
-				}
+		for _, b := range analyzeWiFi(w).Bands {
+			if b.Current != 0 && b.CurrentLoad >= 1.5 && b.Best != b.Current && b.BestLoad < b.CurrentLoad*0.7 {
+				crowd = b.Advice + " See the Wi-Fi page for details."
 			}
-		}
-		if strong >= 3 || same >= 6 {
-			crowd = fmt.Sprintf("%d other networks share or overlap channel %d (%d of them strong). Switching your router to a quieter channel", same, w.Channel, strong)
-			if w.BandGHz == 2.4 {
-				crowd += " or to 5 GHz"
-			}
-			crowd += " may reduce lag spikes."
 		}
 	}
 	e.mu.Lock()
 	e.wifi = w
-	e.checks.WiFi = w
+	lite := w
+	lite.Neighbours = nil // the full list is on the Wi-Fi page; keep the live state small
+	e.checks.WiFi = lite
 	e.checks.Location = loc
 	e.checks.WiFiCrowding = crowd
 	low := w.Connected && w.SignalPct > 0 && w.SignalPct < 40
@@ -156,6 +147,7 @@ func (e *Engine) checkWiFi() {
 		e.checks.LastSignalLow = time.Now().UnixMilli()
 	}
 	e.mu.Unlock()
+	e.recordWiFiSample(w)
 	if kind == "Wi-Fi" && w.Connected && prevBSSID != "" && w.BSSID != "" && w.BSSID != prevBSSID && w.SSID == prevSSID {
 		e.addEvent(store.Event{Level: "info", Kind: "change", Layer: "wifi", Title: "Wi-Fi roamed to another access point", Detail: fmt.Sprintf("%s: %s → %s. A short drop during roaming is normal.", w.SSID, prevBSSID, w.BSSID)})
 	}

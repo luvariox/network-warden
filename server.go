@@ -780,6 +780,7 @@ func (e *Engine) Handler(port int) http.Handler {
 	e.registerFeedbackRoutes(api)
 	e.registerChangelogRoutes(api, post)
 	e.registerOutsideRoutes(post)
+	e.registerWiFiRoutes(api, post)
 	return mux
 }
 

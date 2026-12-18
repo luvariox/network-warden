@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { live, toasts } from '../lib/state.svelte'
+  import { live, toasts, router } from '../lib/state.svelte'
   import { get, post, type NetworkPrefs, type MTRSnap } from '../lib/api'
   import { ms, pct, mbps, levelClass } from '../lib/format'
   import Toggle from '../components/Toggle.svelte'
@@ -184,6 +184,7 @@
       </div>
       {#if s.checks.wifiCrowding}<div class="banner warn" style="margin-top:12px">{s.checks.wifiCrowding}</div>{/if}
     {/if}
+    <p style="margin:10px 0 0"><a href="/wifi" onclick={(e) => { e.preventDefault(); router.go('/wifi') }}>Open the Wi-Fi analyzer →</a> <small class="muted">signal history, nearby networks and the quietest channel</small></p>
   </div>
 {/if}
 

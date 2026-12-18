@@ -23,6 +23,7 @@ var (
 	procWlanQueryInterface   = modWlan.NewProc("WlanQueryInterface")
 	procWlanGetNetworkBssLst = modWlan.NewProc("WlanGetNetworkBssList")
 	procWlanFreeMemory       = modWlan.NewProc("WlanFreeMemory")
+	procWlanScan             = modWlan.NewProc("WlanScan")
 )
 
 const (
@@ -110,16 +111,97 @@ type WiFiInfo struct {
 	RxMbps          float64  `json:"rxMbps"`
 	TxMbps          float64  `json:"txMbps"`
 	Security        string   `json:"security"`
-	Neighbours      []WiFiAP `json:"neighbours,omitempty"`
+	WidthMHz        int      `json:"widthMHz,omitempty"`
+	Center          int      `json:"center,omitempty"`
+	Neighbours      []WiFiAP `json:"neighbours,omitempty"` // every access point in the last scan, including this PC's (Mine)
 }
 
 // WiFiAP is a nearby access point (for channel crowding).
 type WiFiAP struct {
-	SSID    string  `json:"ssid"`
-	BSSID   string  `json:"bssid"`
-	RSSI    int     `json:"rssi"`
-	Channel int     `json:"channel"`
-	BandGHz float64 `json:"bandGHz"`
+	SSID      string  `json:"ssid"`
+	BSSID     string  `json:"bssid"`
+	RSSI      int     `json:"rssi"`
+	SignalPct int     `json:"signalPct"`
+	Channel   int     `json:"channel"` // primary channel
+	BandGHz   float64 `json:"bandGHz"`
+	WidthMHz  int     `json:"widthMHz"`         // 20, 40, 80 or 160
+	Center    int     `json:"center,omitempty"` // centre channel of a 40/80/160 MHz channel
+	PHY       string  `json:"phy,omitempty"`
+	Secured   bool    `json:"secured"`
+	Mine      bool    `json:"mine,omitempty"` // the access point this PC is connected to
+}
+
+// parseIEs reads the channel width from an access point's beacon: HT Operation
+// (40 MHz) and VHT Operation (80/160 MHz). Unknown means 20 MHz.
+func parseIEs(ies []byte, primary int) (width, center int) {
+	width, center = 20, primary
+	for i := 0; i+2 <= len(ies); {
+		id, l := ies[i], int(ies[i+1])
+		if i+2+l > len(ies) {
+			break
+		}
+		b := ies[i+2 : i+2+l]
+		switch {
+		case id == 61 && l >= 2: // HT Operation
+			if b[1]&0x04 != 0 { // any channel width
+				switch b[1] & 0x03 {
+				case 1:
+					width, center = 40, primary+2
+				case 3:
+					width, center = 40, primary-2
+				}
+			}
+		case id == 192 && l >= 3 && b[0] == 1: // VHT Operation: 80, 160 or 80+80
+			seg0, seg1 := int(b[1]), int(b[2])
+			width, center = 80, seg0
+			if seg1 != 0 && absI(seg1-seg0) == 8 {
+				width, center = 160, seg1
+			}
+		}
+		i += 2 + l
+	}
+	return
+}
+
+func absI(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// ScanWiFi asks the Wi-Fi adapter for a fresh scan of nearby networks; results
+// are ready a few seconds later. Scanning can briefly add latency on some
+// adapters, so it's only done when asked.
+func ScanWiFi() error {
+	if procWlanOpenHandle.Find() != nil || procWlanScan.Find() != nil {
+		return errors.New("Wi-Fi API not available")
+	}
+	var ver uint32
+	var h windows.Handle
+	if r, _, _ := procWlanOpenHandle.Call(2, 0, uintptr(unsafe.Pointer(&ver)), uintptr(unsafe.Pointer(&h))); r != 0 {
+		return syscall.Errno(r)
+	}
+	defer procWlanCloseHandle.Call(uintptr(h), 0)
+	var list uintptr
+	if r, _, _ := procWlanEnumInterfaces.Call(uintptr(h), 0, uintptr(unsafe.Pointer(&list))); r != 0 || list == 0 {
+		return errors.New("no Wi-Fi adapter")
+	}
+	defer procWlanFreeMemory.Call(list)
+	n := *(*uint32)(unsafe.Pointer(list))
+	ifs := unsafe.Slice((*wlanInterfaceInfo)(unsafe.Pointer(list+8)), n)
+	var last error = errors.New("no Wi-Fi adapter")
+	for i := range ifs {
+		r, _, _ := procWlanScan.Call(uintptr(h), uintptr(unsafe.Pointer(&ifs[i].Guid)), 0, 0, 0)
+		if r == 0 {
+			last = nil
+		} else if r == uintptr(windows.ERROR_ACCESS_DENIED) {
+			last = ErrLocationBlocked
+		} else {
+			last = syscall.Errno(r)
+		}
+	}
+	return last
 }
 
 func macString(b [6]byte) string {
@@ -218,7 +300,11 @@ func ReadWiFi(withNeighbours bool) WiFiInfo {
 		}
 	}
 	if pick == nil {
+		// not connected (on Ethernet, say): nearby networks can still be listed
 		info.Interface = windows.UTF16ToString(ifs[0].Description[:])
+		if withNeighbours {
+			info.Neighbours, info.LocationBlocked = bssList(h, &ifs[0].Guid, "")
+		}
 		return info
 	}
 	info.Interface = windows.UTF16ToString(pick.Description[:])
@@ -263,33 +349,21 @@ func ReadWiFi(withNeighbours bool) WiFiInfo {
 		procWlanFreeMemory.Call(data)
 	}
 
-	// BSS list: our own AP's band, and neighbours for channel crowding
-	var bss uintptr
-	if r, _, _ := procWlanGetNetworkBssLst.Call(uintptr(h), uintptr(unsafe.Pointer(&pick.Guid)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&bss))); r == 0 && bss != 0 {
-		cnt := *(*uint32)(unsafe.Pointer(bss + 4))
-		entries := unsafe.Slice((*wlanBssEntry)(unsafe.Pointer(bss+8)), cnt)
-		for _, e := range entries {
-			ch, band := FreqToChannel(e.ChCenterFreqKHz)
-			mac := macString(e.Bssid)
-			if mac == info.BSSID {
-				info.BandGHz = band
-				if info.Channel == 0 {
-					info.Channel = ch
-				}
-				if info.RSSI == 0 {
-					info.RSSI = int(e.Rssi)
-				}
-				continue
+	// BSS list: our own AP's band and width, and neighbours for channel crowding
+	aps, _ := bssList(h, &pick.Guid, info.BSSID)
+	for _, ap := range aps {
+		if ap.Mine {
+			info.BandGHz, info.WidthMHz, info.Center = ap.BandGHz, ap.WidthMHz, ap.Center
+			if info.Channel == 0 {
+				info.Channel = ap.Channel
 			}
-			if withNeighbours {
-				sl := e.SSID.Len
-				if sl > 32 {
-					sl = 32
-				}
-				info.Neighbours = append(info.Neighbours, WiFiAP{SSID: string(e.SSID.SSID[:sl]), BSSID: mac, RSSI: int(e.Rssi), Channel: ch, BandGHz: band})
+			if info.RSSI == 0 {
+				info.RSSI = ap.RSSI
 			}
 		}
-		procWlanFreeMemory.Call(bss)
+	}
+	if withNeighbours {
+		info.Neighbours = aps
 	}
 	if info.BandGHz == 0 && info.Channel > 0 {
 		if info.Channel <= 14 {
@@ -299,6 +373,44 @@ func ReadWiFi(withNeighbours bool) WiFiInfo {
 		}
 	}
 	return info
+}
+
+// bssList reads the access points from the adapter's last scan. mine is the
+// BSSID this PC is connected to ("" if none).
+func bssList(h windows.Handle, guid *windows.GUID, mine string) (aps []WiFiAP, blocked bool) {
+	var bss uintptr
+	r, _, _ := procWlanGetNetworkBssLst.Call(uintptr(h), uintptr(unsafe.Pointer(guid)), 0, 0, 0, 0, uintptr(unsafe.Pointer(&bss)))
+	if r == uintptr(windows.ERROR_ACCESS_DENIED) {
+		return nil, true
+	}
+	if r != 0 || bss == 0 {
+		return nil, false
+	}
+	defer procWlanFreeMemory.Call(bss)
+	total := *(*uint32)(unsafe.Pointer(bss))
+	cnt := *(*uint32)(unsafe.Pointer(bss + 4))
+	entries := unsafe.Slice((*wlanBssEntry)(unsafe.Pointer(bss+8)), cnt)
+	for k := range entries {
+		e := &entries[k]
+		ch, band := FreqToChannel(e.ChCenterFreqKHz)
+		mac := macString(e.Bssid)
+		width, center := 20, ch
+		entryOff := uintptr(8) + uintptr(k)*unsafe.Sizeof(*e)
+		if e.IeSize > 0 && e.IeSize < 4096 && entryOff+uintptr(e.IeOffset)+uintptr(e.IeSize) <= uintptr(total) {
+			ies := unsafe.Slice((*byte)(unsafe.Pointer(bss+entryOff+uintptr(e.IeOffset))), e.IeSize)
+			width, center = parseIEs(ies, ch)
+		}
+		if band == 2.4 && width > 40 {
+			width, center = 20, ch
+		}
+		sl := e.SSID.Len
+		if sl > 32 {
+			sl = 32
+		}
+		aps = append(aps, WiFiAP{SSID: string(e.SSID.SSID[:sl]), BSSID: mac, RSSI: int(e.Rssi), SignalPct: int(e.LinkQuality),
+			Channel: ch, BandGHz: band, WidthMHz: width, Center: center, PHY: phyName(e.PhyType), Secured: e.Capability&0x10 != 0, Mine: mine != "" && mac == mine})
+	}
+	return aps, false
 }
 
 // LocationConsent reports the Windows location privacy settings relevant to Wi-Fi:
@@ -329,3 +441,6 @@ func ReadLocationConsent() LocationConsent {
 }
 
 var _ = syscall.Errno(0)
+
+// ParseIEsForTest exposes parseIEs to tests in other packages.
+func ParseIEsForTest(ies []byte, primary int) (int, int) { return parseIEs(ies, primary) }

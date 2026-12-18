@@ -14,6 +14,7 @@ Newest version first. Each version lists what's **new**, what's **fixed** and wh
 - **Your internet plan:** under Network, enter what you pay for: speed, sharing ratio (like 1:8), speed inside your country and to caches, uptime, IPv4/IPv6, price, customer ID. Every field is optional.
 - **Plan vs reality in reports:** each promise next to what was measured, with the guaranteed minimum from the sharing ratio, and a ready-to-send message for your ISP listing only what fell short.
 - **Speed by route:** the full speed test measures inside your ISP, your country's internet exchange (like BDIX), content caches (Google) and abroad separately, and says who actually served each one.
+- **Wi-Fi analyzer (new Wi-Fi page):** your signal and link speed over the last 24 hours, every nearby network with its channel, width and standard, how crowded each channel is (stronger neighbours count more), and the quietest channel for your router on each band, including radar-sharing (DFS) channels on 5 GHz. It also tells you when your router's faster 5 GHz network is in reach or a 40 MHz 2.4 GHz channel is causing trouble. Your own router's other radios and mesh points aren't counted as interference. Scans only run when you press "Scan now", since scanning can briefly add lag.
 - **IPv6 prefix tracking:** you'll see when your ISP gives your router a new IPv6 range (Windows also changes its own temporary addresses daily; those aren't counted).
 
 ### Fixed
