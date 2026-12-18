@@ -126,7 +126,8 @@ type eventRecord struct {
 	_              [8]byte
 	Provider       guid   // EventHeader.ProviderId
 	ID             uint16 // EventHeader.EventDescriptor.Id
-	_              [44]byte
+	Version        uint8  // EventHeader.EventDescriptor.Version
+	_              [43]byte
 	UserDataLength uint16
 	_              [8]byte
 	UserData       uintptr

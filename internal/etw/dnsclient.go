@@ -46,15 +46,15 @@ func onDNSEvent(rec *eventRecord) {
 		return
 	}
 	data := unsafe.Slice((*byte)(unsafe.Pointer(rec.UserData)), rec.UserDataLength)
-	if name := utf16z(data); name != "" {
+	if name := utf16z(data, 256); name != "" {
 		w.fn(rec.ProcessID, name)
 	}
 }
 
 // utf16z reads a null-terminated UTF-16 string from the start of b.
-func utf16z(b []byte) string {
+func utf16z(b []byte, max int) string {
 	var u []uint16
-	for i := 0; i+1 < len(b) && len(u) < 256; i += 2 {
+	for i := 0; i+1 < len(b) && len(u) < max; i += 2 {
 		c := uint16(b[i]) | uint16(b[i+1])<<8
 		if c == 0 {
 			break

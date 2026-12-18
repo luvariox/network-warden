@@ -34,6 +34,22 @@ var netUsage struct {
 	err      string
 }
 
+func init() {
+	fn := noteProcessStart
+	etw.OnProcessStart.Store(&fn)
+}
+
+// noteProcessStart remembers the program of a new process right away, so
+// one that ends within a second (before its events arrive) is still named.
+func noteProcessStart(pid uint32, path string) {
+	netUsage.Lock()
+	defer netUsage.Unlock()
+	if netUsage.paths == nil || len(netUsage.paths) > 5000 {
+		netUsage.paths, netUsage.pathSeen = map[uint32]string{}, map[uint32]time.Time{}
+	}
+	netUsage.paths[pid], netUsage.pathSeen[pid] = path, time.Now()
+}
+
 // usageIdle stops counting when nobody asked for this long.
 const usageIdle = 5 * time.Minute
 
@@ -47,8 +63,10 @@ func netUsageDrain() ([]UsageEntry, uint64, error) {
 			return nil, 0, err
 		}
 		netUsage.sess = s
-		netUsage.paths = map[uint32]string{}
-		netUsage.pathSeen = map[uint32]time.Time{}
+		if netUsage.paths == nil {
+			netUsage.paths = map[uint32]string{}
+			netUsage.pathSeen = map[uint32]time.Time{}
+		}
 		s.SetLocalAddrs(localAddrs())
 		log.Printf("data usage counting started")
 		go resolveLoop(s)

@@ -27,6 +27,8 @@ var (
 
 	// Microsoft-Windows-Kernel-Network
 	kernelNetworkGUID = guid{Data1: 0x7DD42A49, Data2: 0x5329, Data3: 0x4832, Data4: [8]byte{0x8D, 0xFD, 0x43, 0xD9, 0x79, 0x15, 0x3A, 0x88}}
+	// Microsoft-Windows-Kernel-Process
+	kernelProcessGUID = guid{Data1: 0x22FB2CD6, Data2: 0x0E7B, Data3: 0x422B, Data4: [8]byte{0xA0, 0xC7, 0x2F, 0xAD, 0x1F, 0xD0, 0xE7, 0x16}}
 	// Microsoft-Windows-DNS-Client
 	dnsClientGUID = guid{Data1: 0x1C95126E, Data2: 0x7EEA, Data3: 0x49A9, Data4: [8]byte{0xA3, 0xFE, 0xA3, 0x78, 0xB0, 0x3D, 0xDB, 0x4D}}
 )
@@ -56,6 +58,19 @@ type trace struct {
 // same name first, e.g. after a crash), enables the provider and starts
 // reading events on a thread of its own.
 func startTrace(name string, provider guid, level uint8, keywords uint64) (*trace, error) {
+	return startTraceWith(name, []enable{{provider, level, keywords}, {kernelProcessGUID, 4, keywordProcess}})
+}
+
+// enable is one provider to switch on in a session.
+type enable struct {
+	provider guid
+	level    uint8
+	keywords uint64
+}
+
+// startTraceWith starts a session with several providers. Every session also
+// follows process starts, so programs are named even if they end quickly.
+func startTraceWith(name string, providers []enable) (*trace, error) {
 	if err := procStartTraceW.Find(); err != nil {
 		return nil, err
 	}
@@ -66,11 +81,14 @@ func startTrace(name string, provider guid, level uint8, keywords uint64) (*trac
 	if r != 0 {
 		return nil, syscall.Errno(r)
 	}
-	r, _, _ = procEnableTraceEx2.Call(uintptr(t.handle), uintptr(unsafe.Pointer(&provider)), enableProvider,
-		uintptr(level), uintptr(keywords), 0, 0, 0)
-	if r != 0 {
-		t.stopSession()
-		return nil, syscall.Errno(r)
+	for i, p := range providers {
+		g := p.provider
+		r, _, _ = procEnableTraceEx2.Call(uintptr(t.handle), uintptr(unsafe.Pointer(&g)), enableProvider,
+			uintptr(p.level), uintptr(p.keywords), 0, 0, 0)
+		if r != 0 && i == 0 { // the main provider is required; the process names are a bonus
+			t.stopSession()
+			return nil, syscall.Errno(r)
+		}
 	}
 	callbackOnce.Do(func() { callbackPtr = syscall.NewCallback(onEvent) })
 	logfile := make([]byte, logfileSize)
@@ -142,6 +160,8 @@ func onEvent(rec *eventRecord) uintptr {
 		onNetEvent(rec)
 	case dnsClientGUID:
 		onDNSEvent(rec)
+	case kernelProcessGUID:
+		onProcessEvent(rec)
 	}
 	return 0
 }

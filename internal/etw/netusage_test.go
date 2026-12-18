@@ -3,17 +3,20 @@ package etw
 import (
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestUTF16z(t *testing.T) {
 	b := []byte{'a', 0, 'd', 0, 's', 0, '.', 0, 'x', 0, 0, 0, 'z', 0}
-	if got := utf16z(b); got != "ads.x" {
+	if got := utf16z(b, 256); got != "ads.x" {
 		t.Fatal(got)
 	}
-	if utf16z(nil) != "" || utf16z([]byte{'a'}) != "" {
+	if utf16z(nil, 256) != "" || utf16z([]byte{'a'}, 256) != "" {
 		t.Fatal("short input")
 	}
 }
@@ -28,6 +31,9 @@ func TestEventRecordLayout(t *testing.T) {
 	}
 	if o := unsafe.Offsetof(r.ID); o != 40 {
 		t.Errorf("event id at %d, want 40", o)
+	}
+	if o := unsafe.Offsetof(r.Version); o != 42 {
+		t.Errorf("version at %d, want 42", o)
 	}
 	if o := unsafe.Offsetof(r.UserDataLength); o != 86 {
 		t.Errorf("UserDataLength at %d, want 86", o)
@@ -108,5 +114,59 @@ func TestLiveCapture(t *testing.T) {
 	t.Logf("%d events, %d flows, %d bytes in, %d out", events, len(got), in, out)
 	if events == 0 {
 		t.Error("no events seen")
+	}
+}
+
+func TestProcessStart(t *testing.T) {
+	enc := func(s string) []byte {
+		var b []byte
+		for _, c := range s {
+			b = append(b, byte(c), byte(c>>8))
+		}
+		return append(b, 0, 0)
+	}
+	head := []byte{0x39, 0x30, 0, 0} // pid 12345
+	head = append(head, make([]byte, 20)...)
+	win := os.Getenv("SystemRoot") // e.g. C:\Windows
+	nt := `\Device\NoSuchDevice\x\curl.exe`
+	pid, path, ok := parseProcessStart(append(append([]byte{}, head...), enc(nt)...), 3)
+	if !ok || pid != 12345 || path != nt {
+		t.Fatal(pid, path, ok)
+	}
+	// version 0 has no Flags field
+	pid, path, ok = parseProcessStart(append(append([]byte{}, head[:20]...), enc(nt)...), 0)
+	if !ok || pid != 12345 || path != nt {
+		t.Fatal("v0", pid, path, ok)
+	}
+	// Windows 11 layout: sequence numbers, token fields and a SID (odd length) before the name
+	w11 := append([]byte{0x39, 0x30, 0, 0}, make([]byte, 8+8+4+8+4+4+4+4)...)
+	w11 = append(w11, 1, 1, 0, 0, 0, 0, 0, 16, 0, 0x30, 0, 0) // a 12-byte SID
+	w11 = append(w11, 7)                                      // odd padding: the name may start at an odd offset
+	pid, path, ok = parseProcessStart(append(w11, enc(nt)...), 3)
+	if !ok || pid != 12345 || path != nt {
+		t.Fatal("odd offset", pid, path, ok)
+	}
+	w11 = w11[:len(w11)-1]
+	pid, path, ok = parseProcessStart(append(w11, enc(nt)...), 3)
+	if !ok || pid != 12345 || path != nt {
+		t.Fatal("w11", pid, path, ok)
+	}
+	if _, _, ok := parseProcessStart(head[:10], 3); ok {
+		t.Fatal("short accepted")
+	}
+	// the system drive maps back to its letter
+	if len(win) >= 2 {
+		drive := win[:2]
+		buf := make([]uint16, 512)
+		p, _ := windows.UTF16PtrFromString(drive)
+		if n, err := windows.QueryDosDevice(p, &buf[0], 512); err == nil && n > 0 {
+			dev := windows.UTF16ToString(buf)
+			if got := dosPath(dev + `\Windows\notepad.exe`); !strings.EqualFold(got, drive+`\Windows\notepad.exe`) {
+				t.Errorf("dosPath: %s", got)
+			}
+		}
+	}
+	if dosPath(`C:\already\dos.exe`) != `C:\already\dos.exe` {
+		t.Error("dos path changed")
 	}
 }

@@ -157,7 +157,11 @@ func (e *Engine) pollAppUsage() {
 	for _, u := range resp.Usage {
 		class := classUnknown
 		if u.IP != "" {
-			class = classifyIP(net.ParseIP(u.IP), isp, nation)
+			ip := net.ParseIP(u.IP)
+			if ip != nil && ip.IsLoopback() {
+				continue // between programs on this PC: never touches the network
+			}
+			class = classifyIP(ip, isp, nation)
 		}
 		app := u.Path
 		if app == "" {

@@ -67,7 +67,9 @@ func TestAppUsageCollection(t *testing.T) {
 			{Path: torrent, IP: "198.51.100.4", In: 2 << 20, Out: 0},      // in-country peer
 			{Path: torrent, IP: "8.8.4.4", In: 1 << 20, Out: 1 << 20},     // abroad
 			{Path: `C:\Windows\System32\svchost.exe`, IP: "192.168.1.1", In: 1000, Out: 1000},
-			{Path: "", IP: "", In: 500, Out: 0}, // overflow from an ended process
+			{Path: "", IP: "", In: 500, Out: 0},                         // overflow from an ended process
+			{Path: torrent, IP: "127.0.0.1", In: 9 << 20, Out: 9 << 20}, // loopback: not counted
+			{Path: torrent, IP: "::1", In: 9 << 20, Out: 9 << 20},
 		}}, nil
 	}
 	e.pollAppUsage()

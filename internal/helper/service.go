@@ -780,8 +780,15 @@ func uninstall() error {
 	}
 	closeLog()
 	var leftovers []string
-	for _, f := range []string{statePath(), statePath() + ".tmp", filepath.Join(DataDir(), "helper.log"), DataDir(),
-		filepath.Join(InstallDir(), "NetworkWarden.exe"), filepath.Join(InstallDir(), "NetworkWarden.exe.new"), InstallDir()} {
+	files := []string{statePath(), statePath() + ".tmp", filepath.Join(DataDir(), "helper.log")}
+	// downloaded block lists (DNS blocking), then their folder
+	for _, pat := range []string{"*.txt", "*.tmp"} {
+		m, _ := filepath.Glob(filepath.Join(listsDir(), pat))
+		files = append(files, m...)
+	}
+	files = append(files, listsDir())
+	for _, f := range append(files, DataDir(),
+		filepath.Join(InstallDir(), "NetworkWarden.exe"), filepath.Join(InstallDir(), "NetworkWarden.exe.new"), InstallDir()) {
 		if e := os.Remove(f); e != nil && !os.IsNotExist(e) {
 			leftovers = append(leftovers, f)
 		}
